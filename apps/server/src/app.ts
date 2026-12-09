@@ -1,13 +1,18 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import type { HealthResponse } from '@oddform/types';
+import type { DemoAccountId, HealthResponse } from '@oddform/types';
 import { env } from './config/env.js';
 import { checkDatabaseHealth } from './config/database.js';
+import { isDemoModeEnabled } from './demo/demoAccounts.js';
+import { createDemoRouter } from './demo/demoRoutes.js';
 import { errorHandler, notFoundHandler, requestLogger } from './middleware/index.js';
+import { isOriginAllowed } from './realtime/socket.js';
 
 export interface AppDependencies {
   getConnectedClients: () => number;
+  broadcastStateUpdate: (affectedStaffIds?: DemoAccountId[]) => void;
+  disconnectSessionToken: (token: string, reason: string) => void;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -17,7 +22,13 @@ export function createApp(deps: AppDependencies): Express {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ALLOWED_ORIGINS,
+      origin: (origin, callback) => {
+        if (isOriginAllowed(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error('Origin not allowed by CORS'));
+        }
+      },
       credentials: true,
     }),
   );
@@ -30,7 +41,7 @@ export function createApp(deps: AppDependencies): Express {
       const payload: HealthResponse = {
         status: db.status === 'unreachable' ? 'degraded' : 'ok',
         service: 'oddform-staff-management-server',
-        version: '0.1.0',
+        version: '0.1.2',
         environment: env.NODE_ENV,
         timestamp: new Date().toISOString(),
         uptimeSeconds: Math.floor(process.uptime()),
@@ -48,12 +59,22 @@ export function createApp(deps: AppDependencies): Express {
 
   app.get('/api/v1/system/status', (_req, res) => {
     res.status(200).json({
-      phase: 'Phase One — Foundation Only',
-      architecture: 'Centralized API + PostgreSQL + Socket.IO',
+      phase: 'Phase 1.2 — Interactive Demonstration Environment',
+      architecture: 'Centralized API + Socket.IO + Isolated Demo Store',
+      demoMode: isDemoModeEnabled(),
       businessSchemasInitialized: false,
       timestamp: new Date().toISOString(),
     });
   });
+
+  app.use(
+    '/api/v1/demo',
+    createDemoRouter({
+      getConnectedClients: deps.getConnectedClients,
+      broadcastStateUpdate: deps.broadcastStateUpdate,
+      disconnectSessionToken: deps.disconnectSessionToken,
+    }),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

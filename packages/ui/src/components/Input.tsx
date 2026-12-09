@@ -5,6 +5,7 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   hint?: string;
   error?: string;
   leftIcon?: React.ReactNode;
+  rightElement?: React.ReactNode;
 }
 
 export const Input: React.FC<InputProps> = ({
@@ -12,12 +13,15 @@ export const Input: React.FC<InputProps> = ({
   hint,
   error,
   leftIcon,
+  rightElement,
   id,
   className = '',
   ...rest
 }) => {
   const generatedId = useId();
   const inputId = id ?? generatedId;
+
+  const paddingClasses = `${leftIcon ? 'pl-10' : 'pl-3.5'} ${rightElement ? 'pr-10' : 'pr-3.5'}`;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -43,9 +47,12 @@ export const Input: React.FC<InputProps> = ({
           aria-invalid={error ? true : undefined}
           className={`w-full h-10 rounded-[14px] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border transition-all duration-200 focus:outline-none focus:border-[var(--accent-start)] focus:ring-2 focus:ring-[var(--focus-ring)] disabled:opacity-50 ${
             error ? 'border-[var(--status-danger)]' : 'border-[var(--border-glass-subtle)]'
-          } ${leftIcon ? 'pl-10 pr-3.5' : 'px-3.5'} ${className}`.trim()}
+          } ${paddingClasses} ${className}`.trim()}
           {...rest}
         />
+        {rightElement && (
+          <div className="absolute right-2 flex items-center">{rightElement}</div>
+        )}
       </div>
       {error ? (
         <p className="text-xs text-[var(--status-danger)]">{error}</p>

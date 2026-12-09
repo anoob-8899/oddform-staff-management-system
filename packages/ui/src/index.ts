@@ -24,3 +24,6 @@ export type { ModalDialogProps } from './components/ModalDialog';
 
 export { DemoBadge } from './components/DemoBadge';
 export type { DemoBadgeProps } from './components/DemoBadge';
+
+export { LoginScreen } from './components/LoginScreen';
+export type { LoginScreenProps } from './components/LoginScreen';

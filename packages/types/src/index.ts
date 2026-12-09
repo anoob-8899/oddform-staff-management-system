@@ -6,7 +6,7 @@
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 
-export type DesktopWindowAction = 'minimize' | 'toggle-maximize' | 'restore-compact' | 'close';
+export type DesktopWindowAction = 'minimize' | 'restore-compact' | 'close';
 
 export interface DesktopWindowBounds {
   x: number;
@@ -68,18 +68,194 @@ export interface HealthResponse {
 }
 
 /**
- * Reserved RBAC role placeholders (not finalized business permissions).
+ * Reserved RBAC role placeholders & Phase 1.2 Demonstration roles.
  */
 export type SystemRole = 'admin' | 'staff' | 'supervisor';
+export type UserRole = 'ADMIN' | 'MANAGER' | 'STAFF';
 
 /**
- * Socket.IO event contracts prepared for centralized real-time synchronization.
+ * Phase 1.2 Interactive Demonstration Account & Session Contracts.
+ * Clearly isolated from future production database schemas.
+ */
+export type DemoAccountId = 'demo-admin' | 'demo-manager' | 'demo-staff-01' | 'demo-staff-02';
+
+export type StaffAvailability = 'AVAILABLE' | 'BUSY' | 'AWAY';
+
+export type CounterOperationalStatus = 'OPEN' | 'BUSY' | 'PAUSED';
+
+export interface DemoUser {
+  id: DemoAccountId;
+  name: string;
+  email: string;
+  role: UserRole;
+  staffCode?: string;
+  assignedCounterId?: string;
+  assignedCounterLabel?: string;
+}
+
+export interface DemoQuickAccessAccount {
+  id: DemoAccountId;
+  label: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  counterLabel?: string;
+}
+
+export interface DemoAuthConfig {
+  demoMode: boolean;
+  environment: string;
+  persistenceNote: string;
+  quickAccessAccounts: DemoQuickAccessAccount[];
+}
+
+export interface DemoLoginResponse {
+  token: string;
+  expiresAt: string;
+  user: DemoUser;
+  demoMode: true;
+}
+
+export interface DemoSessionResponse {
+  user: DemoUser;
+  expiresAt: string;
+  demoMode: true;
+}
+
+export interface ActiveCustomerSession {
+  sessionId: string;
+  staffId: DemoAccountId;
+  staffName: string;
+  counterId: string;
+  counterLabel: string;
+  tokenNumber: string;
+  startedAt: string;
+}
+
+export interface DemoStaffMemberState {
+  id: DemoAccountId;
+  name: string;
+  email: string;
+  staffCode: string;
+  role: 'STAFF';
+  counterId: string;
+  counterLabel: string;
+  availability: StaffAvailability;
+  activeSession: ActiveCustomerSession | null;
+  completedToday: number;
+  totalDurationSeconds: number;
+  averageDurationSeconds: number;
+  lastUpdatedAt: string;
+}
+
+export interface DemoCounterState {
+  id: string;
+  label: string;
+  assignedStaffId: DemoAccountId;
+  assignedStaffName: string;
+  status: CounterOperationalStatus;
+  activeSession: ActiveCustomerSession | null;
+  servedToday: number;
+  lastUpdatedAt: string;
+}
+
+export type DemoHistoryEventType =
+  | 'SESSION_STARTED'
+  | 'SESSION_COMPLETED'
+  | 'STATUS_CHANGED'
+  | 'SYSTEM_RESET'
+  | 'USER_LOGIN'
+  | 'USER_LOGOUT';
+
+export interface DemoHistoryEntry {
+  id: string;
+  type: DemoHistoryEventType;
+  staffId?: DemoAccountId;
+  staffName?: string;
+  counterId?: string;
+  counterLabel?: string;
+  tokenNumber?: string;
+  durationSeconds?: number;
+  message: string;
+  actorName: string;
+  actorRole: UserRole;
+  timestamp: string;
+}
+
+export interface DemoSummaryMetrics {
+  totalStaff: number;
+  availableStaff: number;
+  busyStaff: number;
+  awayStaff: number;
+  activeCounters: number;
+  busyCounters: number;
+  customersAttendedToday: number;
+  activeSessionsCount: number;
+  averageDurationSeconds: number;
+}
+
+export interface DemoWorkspaceSnapshot {
+  isDemoData: true;
+  resetCount: number;
+  lastResetAt: string;
+  serverTime: string;
+  summary: DemoSummaryMetrics;
+  staff: DemoStaffMemberState[];
+  counters: DemoCounterState[];
+  activeSessions: ActiveCustomerSession[];
+  history: DemoHistoryEntry[];
+}
+
+export interface DemoStaffPersonalSnapshot {
+  isDemoData: true;
+  serverTime: string;
+  staff: DemoStaffMemberState;
+  counter: DemoCounterState;
+  history: DemoHistoryEntry[];
+}
+
+export interface DemoAdminSystemInfo {
+  isDemoData: true;
+  demoMode: true;
+  environment: string;
+  storageMode: 'in-memory-demonstration-store';
+  persistenceNotice: string;
+  passwordHashingAlgorithm: 'scrypt-per-account-salt';
+  activeAuthSessions: number;
+  connectedSockets: number;
+  resetCount: number;
+  lastResetAt: string;
+  accounts: Array<{
+    id: DemoAccountId;
+    name: string;
+    email: string;
+    role: UserRole;
+    assignedCounterLabel: string | null;
+  }>;
+  rbacMatrix: Array<{
+    capability: string;
+    admin: boolean;
+    manager: boolean;
+    staff: boolean;
+  }>;
+}
+
+/**
+ * Socket.IO event contracts for centralized real-time synchronization.
  */
 export interface RealtimeServerToClientEvents {
-  'system:connected': (payload: { socketId: string; serverTime: string }) => void;
+  'system:connected': (payload: {
+    socketId: string;
+    serverTime: string;
+    userId: DemoAccountId;
+    role: UserRole;
+  }) => void;
   'system:heartbeat': (payload: { serverTime: string; connectedClients: number }) => void;
   'staff:status-channel-ready': (payload: { channel: string; note: string }) => void;
   'counter:status-channel-ready': (payload: { channel: string; note: string }) => void;
+  'demo:state-updated': (snapshot: DemoWorkspaceSnapshot) => void;
+  'demo:staff-updated': (snapshot: DemoStaffPersonalSnapshot) => void;
+  'demo:session-invalidated': (payload: { reason: string }) => void;
 }
 
 export interface RealtimeClientToServerEvents {

@@ -4,22 +4,28 @@ import type { DesktopWindowBounds, DesktopWindowState } from '@oddform/types';
 /**
  * Compact desktop workspace sizing constraints:
  * - Target: ~1/3 of usable monitor width and ~1/2 of usable monitor height (~1/6 usable area).
- * - Clamped to practical minimums/maximums to prevent clipping across DPI scales & ultrawide screens.
- * - Docked to the bottom-right corner of the active display's `workArea` (respects Windows taskbar).
+ * - Respects Windows taskbar, monitor resolution, and DPI scaling via `display.workArea`.
+ * - Locked against accidental resizing or maximizing into a large window.
+ * - Docked to the bottom-right corner of the display's `workArea`.
  */
 export const COMPACT_WINDOW_CONSTRAINTS = {
-  minWidth: 380,
-  minHeight: 540,
-  maxCompactWidth: 520,
-  maxCompactHeight: 720,
-  marginPx: 16,
+  widthRatio: 1 / 3,
+  heightRatio: 1 / 2,
+  minWidth: 360,
+  minHeight: 340,
+  maxCompactWidth: 720,
+  maxCompactHeight: 680,
+  marginPx: 14,
 } as const;
 
-export function calculateCompactBottomRightBounds(display: Display): DesktopWindowBounds {
+export function calculateCompactBottomRightBounds(
+  display: Display,
+  horizontalSlot = 0,
+): DesktopWindowBounds {
   const { workArea, scaleFactor } = display;
 
-  const targetWidth = Math.round(workArea.width / 3);
-  const targetHeight = Math.round(workArea.height / 2);
+  const targetWidth = Math.round(workArea.width * COMPACT_WINDOW_CONSTRAINTS.widthRatio);
+  const targetHeight = Math.round(workArea.height * COMPACT_WINDOW_CONSTRAINTS.heightRatio);
 
   const maxAllowedWidth = Math.max(
     COMPACT_WINDOW_CONSTRAINTS.minWidth,
@@ -46,9 +52,10 @@ export function calculateCompactBottomRightBounds(display: Display): DesktopWind
     ),
   );
 
+  const slotOffset = Math.max(0, horizontalSlot) * (width + COMPACT_WINDOW_CONSTRAINTS.marginPx);
   const x = Math.max(
     workArea.x + COMPACT_WINDOW_CONSTRAINTS.marginPx,
-    workArea.x + workArea.width - width - COMPACT_WINDOW_CONSTRAINTS.marginPx,
+    workArea.x + workArea.width - width - COMPACT_WINDOW_CONSTRAINTS.marginPx - slotOffset,
   );
   const y = Math.max(
     workArea.y + COMPACT_WINDOW_CONSTRAINTS.marginPx,
@@ -69,29 +76,45 @@ export function getTargetDisplay(win?: BrowserWindow | null): Display {
   if (win && !win.isDestroyed()) {
     return screen.getDisplayMatching(win.getBounds());
   }
-  const cursorPoint = screen.getCursorScreenPoint();
-  return screen.getDisplayNearestPoint(cursorPoint) ?? screen.getPrimaryDisplay();
+  return screen.getPrimaryDisplay();
 }
 
-export function dockWindowBottomRight(win: BrowserWindow): DesktopWindowBounds {
+export function dockWindowBottomRight(
+  win: BrowserWindow,
+  horizontalSlot = 0,
+): DesktopWindowBounds {
   if (win.isMaximized()) {
     win.unmaximize();
   }
   const display = getTargetDisplay(win);
-  const bounds = calculateCompactBottomRightBounds(display);
-  win.setBounds({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-  });
+  const bounds = calculateCompactBottomRightBounds(display, horizontalSlot);
+
+  const wasResizable = win.isResizable();
+  if (!wasResizable) {
+    win.setResizable(true);
+  }
+  win.setMinimumSize(bounds.width, bounds.height);
+  win.setMaximumSize(bounds.width, bounds.height);
+  win.setBounds(
+    {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    },
+    false,
+  );
+  if (!wasResizable) {
+    win.setResizable(false);
+  }
+
   return bounds;
 }
 
-export function buildWindowState(win: BrowserWindow): DesktopWindowState {
+export function buildWindowState(win: BrowserWindow, horizontalSlot = 0): DesktopWindowState {
   const current = win.getBounds();
   const display = getTargetDisplay(win);
-  const docked = calculateCompactBottomRightBounds(display);
+  const docked = calculateCompactBottomRightBounds(display, horizontalSlot);
 
   const isCompactDocked =
     !win.isMaximized() &&
@@ -101,7 +124,7 @@ export function buildWindowState(win: BrowserWindow): DesktopWindowState {
     Math.abs(current.height - docked.height) <= 24;
 
   return {
-    isMaximized: win.isMaximized(),
+    isMaximized: false,
     isMinimized: win.isMinimized(),
     isCompactDocked,
     bounds: {

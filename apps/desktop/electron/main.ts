@@ -3,7 +3,6 @@ import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron';
 import {
   buildWindowState,
   calculateCompactBottomRightBounds,
-  COMPACT_WINDOW_CONSTRAINTS,
   dockWindowBottomRight,
   getTargetDisplay,
 } from './windowManager';
@@ -17,7 +16,6 @@ let mainWindow: BrowserWindow | null = null;
 
 const VALID_WINDOW_ACTIONS = new Set([
   'minimize',
-  'toggle-maximize',
   'restore-compact',
   'close',
 ]);
@@ -26,30 +24,48 @@ const VALID_THEME_PREFERENCES = new Set(['light', 'dark', 'system']);
 
 function emitWindowState(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('window:state-changed', buildWindowState(mainWindow));
+  mainWindow.webContents.send('window:state-changed', buildWindowState(mainWindow, HORIZONTAL_SLOT));
 }
+
+function parseHorizontalSlot(): number {
+  const instanceArg = process.argv.find((arg) => arg.startsWith('--instance='));
+  if (instanceArg) {
+    const value = instanceArg.slice('--instance='.length).trim().toLowerCase();
+    if (value === 'staff02' || value === '2' || value === 'secondary') {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+const HORIZONTAL_SLOT = parseHorizontalSlot();
 
 function createMainWindow(): BrowserWindow {
   const initialPreference = loadThemePreference();
   nativeTheme.themeSource = initialPreference;
 
   const display = getTargetDisplay(null);
-  const initialBounds = calculateCompactBottomRightBounds(display);
+  const initialBounds = calculateCompactBottomRightBounds(display, HORIZONTAL_SLOT);
 
   const win = new BrowserWindow({
     x: initialBounds.x,
     y: initialBounds.y,
     width: initialBounds.width,
     height: initialBounds.height,
-    minWidth: COMPACT_WINDOW_CONSTRAINTS.minWidth,
-    minHeight: COMPACT_WINDOW_CONSTRAINTS.minHeight,
+    minWidth: initialBounds.width,
+    minHeight: initialBounds.height,
+    maxWidth: initialBounds.width,
+    maxHeight: initialBounds.height,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: true,
-    resizable: true,
-    maximizable: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     minimizable: true,
+    closable: true,
+    alwaysOnTop: false,
     show: false,
     title: 'Oddform Staff Workspace',
     webPreferences: {
@@ -74,15 +90,21 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.once('ready-to-show', () => {
+    dockWindowBottomRight(win, HORIZONTAL_SLOT);
     win.show();
     emitWindowState();
   });
 
-  win.on('maximize', emitWindowState);
-  win.on('unmaximize', emitWindowState);
+  // Guard against any OS-level attempt to resize or maximize the compact window
+  win.on('will-resize', (event) => {
+    event.preventDefault();
+  });
+  win.on('maximize', () => {
+    dockWindowBottomRight(win, HORIZONTAL_SLOT);
+    emitWindowState();
+  });
   win.on('minimize', emitWindowState);
   win.on('restore', emitWindowState);
-  win.on('resized', emitWindowState);
   win.on('moved', emitWindowState);
 
   const initialResolved = getResolvedSystemTheme();
@@ -112,15 +134,8 @@ function registerIpcHandlers(): void {
       case 'minimize':
         mainWindow.minimize();
         break;
-      case 'toggle-maximize':
-        if (mainWindow.isMaximized()) {
-          mainWindow.unmaximize();
-        } else {
-          mainWindow.maximize();
-        }
-        break;
       case 'restore-compact':
-        dockWindowBottomRight(mainWindow);
+        dockWindowBottomRight(mainWindow, HORIZONTAL_SLOT);
         emitWindowState();
         break;
       case 'close':
@@ -132,7 +147,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('window:get-state', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       const display = screen.getPrimaryDisplay();
-      const bounds = calculateCompactBottomRightBounds(display);
+      const bounds = calculateCompactBottomRightBounds(display, HORIZONTAL_SLOT);
       return {
         isMaximized: false,
         isMinimized: false,
@@ -140,7 +155,7 @@ function registerIpcHandlers(): void {
         bounds,
       };
     }
-    return buildWindowState(mainWindow);
+    return buildWindowState(mainWindow, HORIZONTAL_SLOT);
   });
 
   ipcMain.handle('theme:get-preference', () => loadThemePreference());
@@ -169,12 +184,9 @@ app.whenReady().then(() => {
   });
 
   const handleDisplayChange = () => {
-    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized()) return;
-    const state = buildWindowState(mainWindow);
-    if (state.isCompactDocked) {
-      dockWindowBottomRight(mainWindow);
-      emitWindowState();
-    }
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    dockWindowBottomRight(mainWindow, HORIZONTAL_SLOT);
+    emitWindowState();
   };
 
   screen.on('display-metrics-changed', handleDisplayChange);
