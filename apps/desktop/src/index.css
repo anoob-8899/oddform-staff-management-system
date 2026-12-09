@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@source "../../../packages/ui/src";
+@import "@oddform/ui/styles/tokens.css";
+
+/* Transparent outer background inside native frameless Electron window */
+html.is-electron,
+html.is-electron body {
+  background: transparent !important;
+}

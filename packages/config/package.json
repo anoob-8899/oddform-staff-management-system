@@ -1,0 +1,11 @@
+{
+  "name": "@oddform/config",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared TypeScript configurations and canonical design tokens",
+  "files": [
+    "tsconfig.node.json",
+    "tsconfig.react.json",
+    "tokens.json"
+  ]
+}
