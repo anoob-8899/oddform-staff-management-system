@@ -2,6 +2,7 @@
   "name": "@oddform/desktop",
   "version": "0.1.0",
   "private": true,
+  "author": "Oddform",
   "description": "Oddform Staff Management System — Native Windows Desktop Staff Application",
   "main": "dist-electron/main.js",
   "scripts": {

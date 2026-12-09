@@ -1,6 +1,7 @@
 appId: com.oddform.staff-management-system
 productName: Oddform Staff Workspace
 copyright: Copyright © 2026 Oddform
+electronVersion: "35.7.5"
 directories:
   output: release
   buildResources: build
