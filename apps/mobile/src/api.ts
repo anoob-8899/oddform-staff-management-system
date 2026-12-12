@@ -18,19 +18,38 @@ import type {
 const TOKEN_STORAGE_KEY = 'oddform_mobile_demo_token';
 const SERVER_URL_STORAGE_KEY = 'oddform_mobile_server_url';
 const REQUEST_TIMEOUT_MS = 15_000;
+export const PRODUCTION_BACKEND_URL = 'https://oddform-staff-server.onrender.com';
+
+function isLocalOrLanUrl(raw: string): boolean {
+  try {
+    const hostname = new URL(normalizeServerUrl(raw)).hostname.toLowerCase();
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '0.0.0.0' ||
+      hostname === '::1' ||
+      hostname === '10.0.2.2' ||
+      hostname.endsWith('.local') ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function getDefaultServerUrl(): string {
   const envUrl = (
     (import.meta.env.VITE_API_URL as string | undefined) ||
     (import.meta.env.VITE_API_BASE_URL as string | undefined)
   )?.trim();
-  if (envUrl && envUrl.length > 0 && !envUrl.includes('127.0.0.1') && !envUrl.includes('localhost')) {
-    return normalizeServerUrl(envUrl);
+  if (envUrl && isValidServerUrl(envUrl)) {
+    if (!import.meta.env.PROD || !isLocalOrLanUrl(envUrl)) {
+      return normalizeServerUrl(envUrl);
+    }
   }
-  if (Capacitor.isNativePlatform()) {
-    return 'http://10.0.2.2:4000';
-  }
-  return envUrl ? normalizeServerUrl(envUrl) : 'http://127.0.0.1:4000';
+  return PRODUCTION_BACKEND_URL;
 }
 
 export function normalizeServerUrl(raw: string): string {
@@ -50,7 +69,11 @@ export function getConfiguredServerUrl(): string {
   try {
     const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
     if (saved && isValidServerUrl(saved)) {
-      return normalizeServerUrl(saved);
+      if (import.meta.env.PROD && isLocalOrLanUrl(saved)) {
+        window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      } else {
+        return normalizeServerUrl(saved);
+      }
     }
   } catch {
     // Ignore storage errors

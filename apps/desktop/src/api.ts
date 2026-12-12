@@ -8,20 +8,56 @@ import type {
   HealthResponse,
 } from '@oddform/types';
 
+const PRODUCTION_BACKEND_URL = 'https://oddform-staff-server.onrender.com';
+const PRODUCTION_ADMIN_PORTAL_URL = 'https://oddform-staff-management-system.vercel.app';
+
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
-export const API_BASE_URL = normalizeBaseUrl(
-  import.meta.env.VITE_API_URL ||
-    import.meta.env.VITE_API_BASE_URL ||
-    'http://127.0.0.1:4000',
+function isLocalOrLanUrl(raw: string): boolean {
+  try {
+    const hostname = new URL(normalizeBaseUrl(raw)).hostname.toLowerCase();
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '0.0.0.0' ||
+      hostname === '::1' ||
+      hostname.endsWith('.local') ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveProductionSafeUrl(envCandidate: string | undefined, prodFallback: string, devFallback: string): string {
+  const trimmed = envCandidate?.trim();
+  if (trimmed) {
+    if (!import.meta.env.PROD || !isLocalOrLanUrl(trimmed)) {
+      return normalizeBaseUrl(trimmed);
+    }
+  }
+  return import.meta.env.PROD ? prodFallback : devFallback;
+}
+
+export const API_BASE_URL = resolveProductionSafeUrl(
+  (import.meta.env.VITE_API_URL as string | undefined) ||
+    (import.meta.env.VITE_API_BASE_URL as string | undefined),
+  PRODUCTION_BACKEND_URL,
+  PRODUCTION_BACKEND_URL,
 );
-export const SOCKET_URL = normalizeBaseUrl(
-  import.meta.env.VITE_SOCKET_URL || API_BASE_URL,
+export const SOCKET_URL = resolveProductionSafeUrl(
+  import.meta.env.VITE_SOCKET_URL as string | undefined,
+  API_BASE_URL,
+  API_BASE_URL,
 );
-export const ADMIN_PORTAL_URL = normalizeBaseUrl(
-  import.meta.env.VITE_ADMIN_PORTAL_URL || 'http://localhost:5174',
+export const ADMIN_PORTAL_URL = resolveProductionSafeUrl(
+  import.meta.env.VITE_ADMIN_PORTAL_URL as string | undefined,
+  PRODUCTION_ADMIN_PORTAL_URL,
+  PRODUCTION_ADMIN_PORTAL_URL,
 );
 
 const SESSION_STORAGE_KEY = 'oddform_desktop_demo_token';

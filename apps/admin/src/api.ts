@@ -15,6 +15,8 @@ import type {
   PaginatedInteractionsResponse,
 } from '@oddform/types';
 
+const PRODUCTION_BACKEND_URL = 'https://oddform-staff-server.onrender.com';
+
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
@@ -22,7 +24,7 @@ function normalizeBaseUrl(raw: string): string {
 export const API_BASE_URL = normalizeBaseUrl(
   import.meta.env.VITE_API_URL ||
     import.meta.env.VITE_API_BASE_URL ||
-    'http://127.0.0.1:4000',
+    (import.meta.env.PROD ? PRODUCTION_BACKEND_URL : 'http://127.0.0.1:4000'),
 );
 export const SOCKET_URL = normalizeBaseUrl(
   import.meta.env.VITE_SOCKET_URL || API_BASE_URL,

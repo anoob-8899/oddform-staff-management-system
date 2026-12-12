@@ -420,7 +420,7 @@ export const App: React.FC = () => {
                     label="Centralized Backend URL"
                     value={serverInput}
                     onChange={(e) => setServerInput(e.target.value)}
-                    placeholder="https://oddform-server.onrender.com"
+                    placeholder="https://oddform-staff-server.onrender.com"
                   />
                   {serverSaveError && (
                     <p className="text-xs text-[var(--status-danger)]">{serverSaveError}</p>
