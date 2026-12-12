@@ -278,6 +278,33 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* Startup connection loader animations */
+@keyframes oddform-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes oddform-shimmer-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.oddform-loader-ring {
+  animation: oddform-spin 1.15s linear infinite;
+}
+
+.oddform-loader-bar {
+  animation: oddform-shimmer-bar 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
   *,

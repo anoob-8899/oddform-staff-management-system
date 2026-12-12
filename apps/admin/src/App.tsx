@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { LoginScreen } from '@oddform/ui';
+import { ApiRequestError, LoginScreen, StartupLoaderCard, useBackendStartup } from '@oddform/ui';
 import type {
   DemoAccountId,
   DemoAuthConfig,
@@ -32,10 +32,12 @@ function getDefaultPathForRole(role: DemoUser['role']): string {
 }
 
 export const App: React.FC = () => {
-  const [config, setConfig] = useState<DemoAuthConfig | null>(null);
-  const [configLoading, setConfigLoading] = useState(true);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const startup = useBackendStartup<DemoAuthConfig>(
+    (signal) => webApi.getDemoConfig(signal),
+  );
+  const config = startup.data;
 
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<DemoUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getStoredToken()));
@@ -46,33 +48,21 @@ export const App: React.FC = () => {
 
   const socketRef = useRef<TypedSocket | null>(null);
 
-  // Load demo configuration from centralized backend
-  const loadConfig = useCallback(async () => {
-    setConfigLoading(true);
-    setConnectionError(null);
-    try {
-      const data = await webApi.getDemoConfig();
-      setConfig(data);
-    } catch (err) {
-      setConnectionError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Oddform centralized backend server.',
-      );
-    } finally {
-      setConfigLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
-
-  // Validate stored session token on initial load
+  // Validate stored session token once backend startup connectivity is confirmed
   useEffect(() => {
     let active = true;
     const stored = getStoredToken();
     if (!stored) {
+      setAuthChecking(false);
+      navigateTo('/login', true);
+      return;
+    }
+
+    if (startup.isConnecting) {
+      return;
+    }
+
+    if (startup.status === 'error') {
       setAuthChecking(false);
       navigateTo('/login', true);
       return;
@@ -84,12 +74,15 @@ export const App: React.FC = () => {
         if (!active) return;
         setToken(stored);
         setUser(session.user);
+        setSessionNotice(null);
         navigateTo(getDefaultPathForRole(session.user.role), true);
-      } catch {
+      } catch (err) {
         if (!active) return;
-        setStoredToken(null);
-        setToken(null);
-        setUser(null);
+        if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
+          setStoredToken(null);
+          setToken(null);
+          setUser(null);
+        }
         navigateTo('/login', true);
       } finally {
         if (active) {
@@ -102,7 +95,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [startup.isConnecting, startup.status]);
 
   // Enforce role-based URL alignment on browser back/forward navigation
   useEffect(() => {
@@ -144,11 +137,17 @@ export const App: React.FC = () => {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1_500,
+      reconnectionDelayMax: 10_000,
+      randomizationFactor: 0.3,
+      timeout: 20_000,
     });
     socketRef.current = socket;
 
     socket.on('connect', () => {
       setSocketConnected(true);
+      void fetchWorkspaceSnapshot().catch(() => {});
     });
 
     socket.on('disconnect', () => {
@@ -162,10 +161,21 @@ export const App: React.FC = () => {
         setToken(null);
         setUser(null);
         setSnapshot(null);
-        setConnectionError('Your session expired or the server restarted. Please sign in again.');
+        setSessionNotice('Your session expired or the server restarted. Please sign in again.');
         navigateTo('/login', true);
       }
     });
+
+    const handleOnline = () => {
+      if (socket.disconnected) {
+        socket.connect();
+      }
+    };
+    const handleOffline = () => {
+      setSocketConnected(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     socket.on('demo:state-updated', (nextSnapshot) => {
       setSnapshot(nextSnapshot);
@@ -185,6 +195,8 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       socket.disconnect();
       socketRef.current = null;
       setSocketConnected(false);
@@ -192,6 +204,7 @@ export const App: React.FC = () => {
   }, [token, user, fetchWorkspaceSnapshot]);
 
   const completeLogin = (nextToken: string, nextUser: DemoUser) => {
+    setSessionNotice(null);
     setStoredToken(nextToken);
     setToken(nextToken);
     setUser(nextUser);
@@ -229,8 +242,13 @@ export const App: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-[var(--bg-outer)] text-sm text-[var(--text-secondary)]">
-        Restoring demonstration session...
+      <div className="min-h-screen w-full flex items-center justify-center p-4 bg-[var(--bg-outer)] text-[var(--text-primary)]">
+        <div className="glass-surface w-full max-w-md rounded-[24px] p-5">
+          <StartupLoaderCard
+            extendedWait={startup.isExtendedWait}
+            initialSubtitle="Restoring demonstration session..."
+          />
+        </div>
       </div>
     );
   }
@@ -241,9 +259,14 @@ export const App: React.FC = () => {
         portalLabel="Web Portal · Admin & Manager"
         demoMode={config?.demoMode ?? false}
         quickAccessAccounts={config?.quickAccessAccounts ?? []}
-        configLoading={configLoading}
-        connectionError={connectionError}
-        onRetryConnection={() => void loadConfig()}
+        configLoading={startup.isConnecting}
+        connectionExtendedWait={startup.isExtendedWait}
+        connectionError={startup.error}
+        sessionNotice={sessionNotice}
+        onRetryConnection={() => {
+          setSessionNotice(null);
+          startup.retry();
+        }}
         onManualLogin={handleManualLogin}
         onQuickLogin={handleQuickLogin}
       />

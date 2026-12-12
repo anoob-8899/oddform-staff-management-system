@@ -16,6 +16,7 @@ import { Button } from './Button';
 import { DemoBadge } from './DemoBadge';
 import { GlassCard } from './GlassCard';
 import { Input } from './Input';
+import { StartupLoaderCard } from './StartupLoaderCard';
 import { ThemeToggle } from './ThemeToggle';
 
 export interface LoginScreenProps {
@@ -29,8 +30,12 @@ export interface LoginScreenProps {
   quickAccessAccounts: DemoQuickAccessAccount[];
   /** Optional loading state while fetching initial auth config */
   configLoading?: boolean;
-  /** Optional backend connectivity error */
+  /** True when initial backend startup has exceeded 15 seconds (e.g. cold start) */
+  connectionExtendedWait?: boolean;
+  /** Optional backend connectivity error (shown only after startup retries expire) */
   connectionError?: string | null;
+  /** Optional non-blocking notice (e.g. session expired — user can immediately sign in again) */
+  sessionNotice?: string | null;
   /** Optional retry handler when backend connectivity fails */
   onRetryConnection?: () => void;
   /** Optional extra footer/configuration slot (e.g. mobile server URL settings) */
@@ -55,7 +60,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   demoMode,
   quickAccessAccounts,
   configLoading = false,
+  connectionExtendedWait = false,
   connectionError = null,
+  sessionNotice = null,
   onRetryConnection,
   footerSlot,
   hideThemeToggle = false,
@@ -128,25 +135,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </div>
 
-      {connectionError && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-xs text-[var(--status-danger)]"
-        >
-          <div className="flex items-start gap-2 min-w-0">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{connectionError}</span>
+      {configLoading ? (
+        <StartupLoaderCard compact={compact} extendedWait={connectionExtendedWait} />
+      ) : (
+        connectionError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-xs text-[var(--status-danger)]"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{connectionError}</span>
+            </div>
+            {onRetryConnection && (
+              <button
+                type="button"
+                onClick={onRetryConnection}
+                disabled={configLoading}
+                className="shrink-0 rounded-full border border-[var(--status-danger)] px-2.5 py-0.5 text-[11px] font-medium hover:opacity-80 cursor-pointer disabled:opacity-50"
+              >
+                Retry
+              </button>
+            )}
           </div>
-          {onRetryConnection && (
-            <button
-              type="button"
-              onClick={onRetryConnection}
-              disabled={configLoading}
-              className="shrink-0 rounded-full border border-[var(--status-danger)] px-2.5 py-0.5 text-[11px] font-medium hover:opacity-80 cursor-pointer disabled:opacity-50"
-            >
-              {configLoading ? 'Retrying...' : 'Retry'}
-            </button>
-          )}
+        )
+      )}
+
+      {!configLoading && !connectionError && sessionNotice && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-[14px] border border-[var(--status-warning)] bg-[var(--status-warning-bg)] px-3 py-2.5 text-xs text-[var(--status-warning)]"
+        >
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{sessionNotice}</span>
         </div>
       )}
 
@@ -219,10 +240,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             size={compact ? 'md' : 'lg'}
             className="w-full"
             loading={submitting}
-            disabled={isBusy || Boolean(connectionError)}
+            disabled={isBusy || configLoading || Boolean(connectionError)}
             leftIcon={<LogIn className="h-4 w-4" strokeWidth={1.75} />}
           >
-            {submitting ? 'Signing in...' : 'Sign In'}
+            {submitting ? 'Signing in...' : configLoading ? 'Connecting...' : 'Sign In'}
           </Button>
         </form>
       </GlassCard>

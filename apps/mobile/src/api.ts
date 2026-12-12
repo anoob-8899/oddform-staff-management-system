@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { ApiRequestError } from '@oddform/ui';
 import type {
   AnalyticsDashboardResponse,
   CustomerInteractionRecord,
@@ -148,6 +149,7 @@ async function mobileRequest<T>(
     token?: string | null;
     body?: unknown;
     baseUrlOverride?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const baseUrl = options.baseUrlOverride
@@ -163,6 +165,8 @@ async function mobileRequest<T>(
   }
 
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', onExternalAbort, { once: true });
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   let response: Response;
@@ -175,27 +179,34 @@ async function mobileRequest<T>(
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error(`Connection timed out reaching ${baseUrl}. Check network and server URL.`);
+      throw new ApiRequestError(
+        `Connection timed out reaching ${baseUrl}. Check network and server URL.`,
+        { isTimeout: true, isNetworkError: true },
+      );
     }
-    throw new Error(
+    throw new ApiRequestError(
       `Unable to reach Oddform backend at ${baseUrl}. Verify Wi-Fi/network and Server URL.`,
+      { isNetworkError: true },
     );
   } finally {
     window.clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', onExternalAbort);
   }
 
   const data = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
   if (!response.ok) {
-    throw new Error(data.error?.message ?? `Request failed with status ${response.status}`);
+    throw new ApiRequestError(data.error?.message ?? `Request failed with status ${response.status}`, {
+      status: response.status,
+    });
   }
   return data;
 }
 
 export const mobileApi = {
-  getHealth: (baseUrlOverride?: string) =>
-    mobileRequest<HealthResponse>('/api/health', { baseUrlOverride }),
-  getDemoConfig: (baseUrlOverride?: string) =>
-    mobileRequest<DemoAuthConfig>('/api/v1/demo/config', { baseUrlOverride }),
+  getHealth: (baseUrlOverride?: string, signal?: AbortSignal) =>
+    mobileRequest<HealthResponse>('/api/health', { baseUrlOverride, signal }),
+  getDemoConfig: (baseUrlOverride?: string, signal?: AbortSignal) =>
+    mobileRequest<DemoAuthConfig>('/api/v1/demo/config', { baseUrlOverride, signal }),
   login: (email: string, password: string) =>
     mobileRequest<DemoLoginResponse>('/api/v1/demo/auth/login', {
       method: 'POST',
@@ -206,8 +217,8 @@ export const mobileApi = {
       method: 'POST',
       body: { accountId },
     }),
-  getMe: (token: string) =>
-    mobileRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token }),
+  getMe: (token: string, signal?: AbortSignal) =>
+    mobileRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token, signal }),
   logout: (token: string) =>
     mobileRequest<{ loggedOut: boolean }>('/api/v1/demo/auth/logout', {
       method: 'POST',

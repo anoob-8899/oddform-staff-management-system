@@ -1,3 +1,4 @@
+import { ApiRequestError } from '@oddform/ui';
 import type {
   CustomerInteractionRecord,
   DemoAccountId,
@@ -105,6 +106,7 @@ async function desktopRequest<T>(
     method?: string;
     token?: string | null;
     body?: unknown;
+    signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -121,14 +123,25 @@ async function desktopRequest<T>(
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
     });
-  } catch {
-    throw new Error('Unable to reach Oddform centralized backend server.');
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiRequestError('Connection to Oddform backend timed out.', {
+        isTimeout: true,
+        isNetworkError: true,
+      });
+    }
+    throw new ApiRequestError('Unable to reach Oddform centralized backend server.', {
+      isNetworkError: true,
+    });
   }
 
   const data = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
   if (!response.ok) {
-    throw new Error(data.error?.message ?? `Request failed with status ${response.status}`);
+    throw new ApiRequestError(data.error?.message ?? `Request failed with status ${response.status}`, {
+      status: response.status,
+    });
   }
   return data;
 }
@@ -144,8 +157,9 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 export const desktopApi = {
-  getHealth: () => desktopRequest<HealthResponse>('/api/health'),
-  getDemoConfig: () => desktopRequest<DemoAuthConfig>('/api/v1/demo/config'),
+  getHealth: (signal?: AbortSignal) => desktopRequest<HealthResponse>('/api/health', { signal }),
+  getDemoConfig: (signal?: AbortSignal) =>
+    desktopRequest<DemoAuthConfig>('/api/v1/demo/config', { signal }),
   login: (email: string, password: string) =>
     desktopRequest<DemoLoginResponse>('/api/v1/demo/auth/login', {
       method: 'POST',
@@ -156,8 +170,8 @@ export const desktopApi = {
       method: 'POST',
       body: { accountId },
     }),
-  getMe: (token: string) =>
-    desktopRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token }),
+  getMe: (token: string, signal?: AbortSignal) =>
+    desktopRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token, signal }),
   logout: (token: string) =>
     desktopRequest<{ loggedOut: boolean }>('/api/v1/demo/auth/logout', {
       method: 'POST',

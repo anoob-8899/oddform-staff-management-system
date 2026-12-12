@@ -3,7 +3,15 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Server } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { Button, GlassCard, Input, LoginScreen } from '@oddform/ui';
+import {
+  ApiRequestError,
+  Button,
+  GlassCard,
+  Input,
+  LoginScreen,
+  StartupLoaderCard,
+  useBackendStartup,
+} from '@oddform/ui';
 import type {
   DemoAccountId,
   DemoAuthConfig,
@@ -36,9 +44,12 @@ export const App: React.FC = () => {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   );
-  const [config, setConfig] = useState<DemoAuthConfig | null>(null);
-  const [configLoading, setConfigLoading] = useState(true);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const startup = useBackendStartup<DemoAuthConfig>(
+    (signal) => mobileApi.getDemoConfig(serverUrl, signal),
+    { resetKey: serverUrl },
+  );
+  const config = startup.data;
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const [token, setToken] = useState<string | null>(() => getStoredMobileToken());
   const [user, setUser] = useState<DemoUser | null>(null);
@@ -71,33 +82,20 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Load demo config from configured centralized backend
-  const loadConfig = useCallback(async (urlOverride?: string) => {
-    setConfigLoading(true);
-    setConnectionError(null);
-    try {
-      const data = await mobileApi.getDemoConfig(urlOverride);
-      setConfig(data);
-    } catch (err) {
-      setConnectionError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Oddform centralized backend server.',
-      );
-    } finally {
-      setConfigLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadConfig(serverUrl);
-  }, [loadConfig, serverUrl]);
-
-  // Restore persisted mobile session across app restarts
+  // Restore persisted mobile session across app restarts once startup connectivity is confirmed
   useEffect(() => {
     let active = true;
     const stored = getStoredMobileToken();
     if (!stored) {
+      setAuthChecking(false);
+      return;
+    }
+
+    if (startup.isConnecting) {
+      return;
+    }
+
+    if (startup.status === 'error') {
       setAuthChecking(false);
       return;
     }
@@ -108,11 +106,14 @@ export const App: React.FC = () => {
         if (!active) return;
         setToken(stored);
         setUser(session.user);
-      } catch {
+        setSessionNotice(null);
+      } catch (err) {
         if (!active) return;
-        setStoredMobileToken(null);
-        setToken(null);
-        setUser(null);
+        if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
+          setStoredMobileToken(null);
+          setToken(null);
+          setUser(null);
+        }
       } finally {
         if (active) setAuthChecking(false);
       }
@@ -122,7 +123,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [serverUrl]);
+  }, [serverUrl, startup.isConnecting, startup.status]);
 
   // Android hardware back-button handling
   useEffect(() => {
@@ -186,11 +187,21 @@ export const App: React.FC = () => {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1_500,
+      reconnectionDelayMax: 10_000,
+      randomizationFactor: 0.3,
+      timeout: 20_000,
     });
     socketRef.current = socket;
 
     socket.on('connect', () => {
       setSocketConnected(true);
+      if (user.role === 'STAFF') {
+        void refreshStaffSnapshot().catch(() => {});
+      } else {
+        void refreshOpsSnapshot().catch(() => {});
+      }
     });
 
     socket.on('disconnect', () => {
@@ -205,9 +216,20 @@ export const App: React.FC = () => {
         setUser(null);
         setOpsSnapshot(null);
         setStaffSnapshot(null);
-        setConnectionError('Your session expired or the server restarted. Please sign in again.');
+        setSessionNotice('Your session expired or the server restarted. Please sign in again.');
       }
     });
+
+    const handleOnline = () => {
+      if (socket.disconnected) {
+        socket.connect();
+      }
+    };
+    const handleOffline = () => {
+      setSocketConnected(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     socket.on('demo:state-updated', (nextSnapshot) => {
       setOpsSnapshot(nextSnapshot);
@@ -231,6 +253,8 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       socket.disconnect();
       socketRef.current = null;
       setSocketConnected(false);
@@ -244,11 +268,14 @@ export const App: React.FC = () => {
     setServerInput(normalized);
     setServerSaveError(null);
     setServerEditorOpen(false);
-    await loadConfig(normalized);
+    if (normalized === serverUrl) {
+      startup.retry();
+    }
   };
 
   const handleManualLogin = async (email: string, password: string) => {
     const res = await mobileApi.login(email, password);
+    setSessionNotice(null);
     setStoredMobileToken(res.token);
     setToken(res.token);
     setUser(res.user);
@@ -260,6 +287,7 @@ export const App: React.FC = () => {
 
   const handleQuickLogin = async (accountId: DemoAccountId) => {
     const res = await mobileApi.quickLogin(accountId);
+    setSessionNotice(null);
     setStoredMobileToken(res.token);
     setToken(res.token);
     setUser(res.user);
@@ -376,8 +404,13 @@ export const App: React.FC = () => {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-[var(--bg-outer)] text-sm text-[var(--text-secondary)]">
-        Restoring session...
+      <div className="safe-top safe-bottom min-h-screen w-full flex items-center justify-center p-4 bg-[var(--bg-outer)] text-[var(--text-primary)]">
+        <div className="glass-surface w-full max-w-md rounded-[24px] p-5">
+          <StartupLoaderCard
+            extendedWait={startup.isExtendedWait}
+            initialSubtitle="Restoring session..."
+          />
+        </div>
       </div>
     );
   }
@@ -389,11 +422,20 @@ export const App: React.FC = () => {
           portalLabel="Mobile Workspace · Android"
           demoMode={config?.demoMode ?? false}
           quickAccessAccounts={config?.quickAccessAccounts ?? []}
-          configLoading={configLoading}
+          configLoading={startup.isConnecting}
+          connectionExtendedWait={startup.isExtendedWait}
           connectionError={
-            !isOnline ? 'Device is offline. Connect to Wi-Fi or mobile data.' : connectionError
+            !startup.isConnecting
+              ? !isOnline
+                ? 'Device is offline. Connect to Wi-Fi or mobile data.'
+                : startup.error
+              : null
           }
-          onRetryConnection={() => void loadConfig(serverUrl)}
+          sessionNotice={sessionNotice}
+          onRetryConnection={() => {
+            setSessionNotice(null);
+            startup.retry();
+          }}
           onManualLogin={handleManualLogin}
           onQuickLogin={handleQuickLogin}
           footerSlot={

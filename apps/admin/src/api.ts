@@ -1,3 +1,4 @@
+import { ApiRequestError } from '@oddform/ui';
 import type {
   AnalyticsDashboardResponse,
   AnalyticsFilterParams,
@@ -99,6 +100,7 @@ async function apiRequest<T>(
     method?: string;
     token?: string | null;
     body?: unknown;
+    signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -115,22 +117,32 @@ async function apiRequest<T>(
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
     });
-  } catch {
-    throw new Error('Unable to reach Oddform centralized backend server.');
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiRequestError('Connection to Oddform backend timed out.', {
+        isTimeout: true,
+        isNetworkError: true,
+      });
+    }
+    throw new ApiRequestError('Unable to reach Oddform centralized backend server.', {
+      isNetworkError: true,
+    });
   }
 
   const data = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
   if (!response.ok) {
     const message = data.error?.message ?? `Request failed with status ${response.status}`;
-    throw new Error(message);
+    throw new ApiRequestError(message, { status: response.status });
   }
   return data;
 }
 
 export const webApi = {
-  getHealth: () => apiRequest<HealthResponse>('/api/health'),
-  getDemoConfig: () => apiRequest<DemoAuthConfig>('/api/v1/demo/config'),
+  getHealth: (signal?: AbortSignal) => apiRequest<HealthResponse>('/api/health', { signal }),
+  getDemoConfig: (signal?: AbortSignal) =>
+    apiRequest<DemoAuthConfig>('/api/v1/demo/config', { signal }),
   login: (email: string, password: string) =>
     apiRequest<DemoLoginResponse>('/api/v1/demo/auth/login', {
       method: 'POST',
@@ -141,8 +153,8 @@ export const webApi = {
       method: 'POST',
       body: { accountId },
     }),
-  getMe: (token: string) =>
-    apiRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token }),
+  getMe: (token: string, signal?: AbortSignal) =>
+    apiRequest<DemoSessionResponse>('/api/v1/demo/auth/me', { token, signal }),
   logout: (token: string) =>
     apiRequest<{ loggedOut: boolean }>('/api/v1/demo/auth/logout', {
       method: 'POST',

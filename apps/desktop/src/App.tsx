@@ -17,14 +17,17 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {
+  ApiRequestError,
   BottomNav,
   Button,
   DemoBadge,
   GlassCard,
   LoginScreen,
   ModalDialog,
+  StartupLoaderCard,
   StatusBadge,
   ThemeSelector,
+  useBackendStartup,
   type BottomNavItem,
 } from '@oddform/ui';
 import type {
@@ -91,10 +94,15 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [windowState, setWindowState] = useState<DesktopWindowState | null>(null);
 
-  // Auth & Demo config
-  const [config, setConfig] = useState<DemoAuthConfig | null>(null);
-  const [configLoading, setConfigLoading] = useState(true);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
+  // Auth & Demo config (with 90s startup wake-up retry for Render free tier)
+  const startup = useBackendStartup<DemoAuthConfig>(
+    (signal) => desktopApi.getDemoConfig(signal),
+  );
+  const config = startup.data;
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
 
   const [token, setToken] = useState<string | null>(() => getDesktopStoredToken());
   const [user, setUser] = useState<DemoUser | null>(null);
@@ -157,34 +165,36 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void fetchHealth();
-  }, [fetchHealth]);
-
-  // Load demo config
-  const loadConfig = useCallback(async () => {
-    setConfigLoading(true);
-    setConnectionError(null);
-    try {
-      const data = await desktopApi.getDemoConfig();
-      setConfig(data);
-    } catch (err) {
-      setConnectionError(
-        err instanceof Error ? err.message : 'Unable to reach centralized backend server.',
-      );
-    } finally {
-      setConfigLoading(false);
-    }
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
+    if (startup.isConnected) {
+      void fetchHealth();
+    }
+  }, [startup.isConnected, fetchHealth]);
 
-  // Restore session from per-window sessionStorage
+  // Restore session from per-window sessionStorage once startup connectivity is confirmed
   useEffect(() => {
     let active = true;
     const stored = getDesktopStoredToken();
     if (!stored) {
+      setAuthChecking(false);
+      return;
+    }
+
+    if (startup.isConnecting) {
+      return;
+    }
+
+    if (startup.status === 'error') {
       setAuthChecking(false);
       return;
     }
@@ -195,11 +205,14 @@ export const App: React.FC = () => {
         if (!active) return;
         setToken(stored);
         setUser(session.user);
-      } catch {
+        setSessionNotice(null);
+      } catch (err) {
         if (!active) return;
-        setDesktopStoredToken(null);
-        setToken(null);
-        setUser(null);
+        if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
+          setDesktopStoredToken(null);
+          setToken(null);
+          setUser(null);
+        }
       } finally {
         if (active) setAuthChecking(false);
       }
@@ -209,7 +222,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [startup.isConnecting, startup.status]);
 
   // Connect authenticated Socket.IO client when logged in as STAFF
   useEffect(() => {
@@ -232,11 +245,20 @@ export const App: React.FC = () => {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1_500,
+      reconnectionDelayMax: 10_000,
+      randomizationFactor: 0.3,
+      timeout: 20_000,
     });
     socketRef.current = socket;
 
     socket.on('connect', () => {
       setSocketConnected(true);
+      void desktopApi
+        .getStaffSnapshot(token)
+        .then(setSnapshot)
+        .catch(() => {});
     });
 
     socket.on('disconnect', () => {
@@ -250,9 +272,20 @@ export const App: React.FC = () => {
         setToken(null);
         setUser(null);
         setSnapshot(null);
-        setConnectionError('Your session expired or the server restarted. Please sign in again.');
+        setSessionNotice('Your session expired or the server restarted. Please sign in again.');
       }
     });
+
+    const handleOnline = () => {
+      if (socket.disconnected) {
+        socket.connect();
+      }
+    };
+    const handleOffline = () => {
+      setSocketConnected(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     socket.on('demo:staff-updated', (nextSnapshot) => {
       setSnapshot(nextSnapshot);
@@ -271,6 +304,8 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       socket.disconnect();
       socketRef.current = null;
       setSocketConnected(false);
@@ -286,6 +321,7 @@ export const App: React.FC = () => {
 
   const handleManualLogin = async (email: string, password: string) => {
     const res = await desktopApi.login(email, password);
+    setSessionNotice(null);
     setDesktopStoredToken(res.token);
     setToken(res.token);
     setUser(res.user);
@@ -296,6 +332,7 @@ export const App: React.FC = () => {
 
   const handleQuickLogin = async (accountId: DemoAccountId) => {
     const res = await desktopApi.quickLogin(accountId);
+    setSessionNotice(null);
     setDesktopStoredToken(res.token);
     setToken(res.token);
     setUser(res.user);
@@ -475,8 +512,14 @@ export const App: React.FC = () => {
 
         {/* Unauthenticated: Compact Glassmorphic Login Screen */}
         {authChecking ? (
-          <main className="flex flex-1 items-center justify-center p-4 text-xs text-[var(--text-secondary)]">
-            Restoring demonstration session...
+          <main className="flex flex-1 items-center justify-center p-4">
+            <div className="w-full">
+              <StartupLoaderCard
+                compact
+                extendedWait={startup.isExtendedWait}
+                initialSubtitle="Restoring demonstration session..."
+              />
+            </div>
           </main>
         ) : !user || !token ? (
           <main className="flex-1 overflow-y-auto">
@@ -486,9 +529,14 @@ export const App: React.FC = () => {
               portalLabel="Staff Desktop Workspace"
               demoMode={config?.demoMode ?? false}
               quickAccessAccounts={config?.quickAccessAccounts ?? []}
-              configLoading={configLoading}
-              connectionError={connectionError}
-              onRetryConnection={() => void loadConfig()}
+              configLoading={startup.isConnecting}
+              connectionExtendedWait={startup.isExtendedWait}
+              connectionError={startup.error}
+              sessionNotice={sessionNotice}
+              onRetryConnection={() => {
+                setSessionNotice(null);
+                startup.retry();
+              }}
               onManualLogin={handleManualLogin}
               onQuickLogin={handleQuickLogin}
             />
@@ -538,7 +586,12 @@ export const App: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <DemoBadge label="DEMONSTRATION MODE" />
                 <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                  {socketConnected ? (
+                  {!isOnline ? (
+                    <>
+                      <WifiOff className="h-3.5 w-3.5 text-[var(--status-danger)]" strokeWidth={1.75} />
+                      <span className="text-[var(--status-danger)]">Offline</span>
+                    </>
+                  ) : socketConnected ? (
                     <>
                       <Wifi className="h-3.5 w-3.5 text-[var(--status-positive)]" strokeWidth={1.75} />
                       <span>Synced</span>
@@ -546,7 +599,7 @@ export const App: React.FC = () => {
                   ) : (
                     <>
                       <WifiOff className="h-3.5 w-3.5 text-[var(--status-warning)]" strokeWidth={1.75} />
-                      <span>Connecting...</span>
+                      <span>Reconnecting...</span>
                     </>
                   )}
                 </div>

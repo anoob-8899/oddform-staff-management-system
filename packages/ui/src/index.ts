@@ -27,3 +27,23 @@ export type { DemoBadgeProps } from './components/DemoBadge';
 
 export { LoginScreen } from './components/LoginScreen';
 export type { LoginScreenProps } from './components/LoginScreen';
+
+export { StartupLoaderCard } from './components/StartupLoaderCard';
+export type { StartupLoaderCardProps } from './components/StartupLoaderCard';
+
+export {
+  ApiRequestError,
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_RETRY_INTERVALS_MS,
+  DEFAULT_STARTUP_MAX_WAIT_MS,
+  DEFAULT_WAKEUP_NOTICE_MS,
+  isRetryableStartupError,
+  runWithStartupRetry,
+  useBackendStartup,
+} from './utils/backendStartup';
+export type {
+  BackendStartupStatus,
+  StartupRetryOptions,
+  UseBackendStartupOptions,
+  UseBackendStartupResult,
+} from './utils/backendStartup';
