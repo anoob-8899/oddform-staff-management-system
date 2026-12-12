@@ -1,4 +1,5 @@
 import type {
+  CustomerInteractionRecord,
   DemoAccountId,
   DemoAuthConfig,
   DemoLoginResponse,
@@ -7,15 +8,24 @@ import type {
   HealthResponse,
 } from '@oddform/types';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:4000';
-export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL ?? API_BASE_URL;
+function normalizeBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export const API_BASE_URL = normalizeBaseUrl(
+  import.meta.env.VITE_API_URL ||
+    import.meta.env.VITE_API_BASE_URL ||
+    'http://127.0.0.1:4000',
+);
+export const SOCKET_URL = normalizeBaseUrl(
+  import.meta.env.VITE_SOCKET_URL || API_BASE_URL,
+);
+export const ADMIN_PORTAL_URL = normalizeBaseUrl(
+  import.meta.env.VITE_ADMIN_PORTAL_URL || 'http://localhost:5174',
+);
 
 const SESSION_STORAGE_KEY = 'oddform_desktop_demo_token';
 
-/**
- * Per-window isolated session storage so two simultaneously opened desktop
- * instances (Staff 01 and Staff 02) never share or overwrite each other's session.
- */
 export function getDesktopStoredToken(): string | null {
   try {
     return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
@@ -41,6 +51,16 @@ interface ApiErrorPayload {
     code?: string;
     message?: string;
   };
+}
+
+export interface DesktopCompletePayload {
+  visitPurpose?: string;
+  serviceOutcome: string;
+  purchaseAmount?: number | null;
+  unsuccessfulSaleReason?: string | null;
+  followUpRequired?: boolean;
+  followUpDate?: string | null;
+  remarks?: string;
 }
 
 async function desktopRequest<T>(
@@ -77,6 +97,16 @@ async function desktopRequest<T>(
   return data;
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return window.btoa(binary);
+}
+
 export const desktopApi = {
   getHealth: () => desktopRequest<HealthResponse>('/api/health'),
   getDemoConfig: () => desktopRequest<DemoAuthConfig>('/api/v1/demo/config'),
@@ -99,18 +129,38 @@ export const desktopApi = {
     }),
   getStaffSnapshot: (token: string) =>
     desktopRequest<DemoStaffPersonalSnapshot>('/api/v1/demo/staff/me', { token }),
-  startCustomerSession: (token: string) =>
+  registerArrival: (token: string, visitPurpose: string) =>
+    desktopRequest<CustomerInteractionRecord>('/api/v1/demo/staff/arrival', {
+      method: 'POST',
+      token,
+      body: { visitPurpose },
+    }),
+  startCustomerSession: (token: string, options?: { visitId?: string; visitPurpose?: string }) =>
     desktopRequest<DemoStaffPersonalSnapshot>('/api/v1/demo/staff/session/start', {
       method: 'POST',
       token,
+      body: options ?? {},
     }),
-  completeCustomerSession: (token: string) =>
+  updateSessionPurpose: (token: string, visitPurpose: string) =>
+    desktopRequest<DemoStaffPersonalSnapshot>('/api/v1/demo/staff/session/purpose', {
+      method: 'PATCH',
+      token,
+      body: { visitPurpose },
+    }),
+  completeCustomerSession: (token: string, payload?: DesktopCompletePayload) =>
     desktopRequest<{
       snapshot: DemoStaffPersonalSnapshot;
-      completedSession: { tokenNumber: string; durationSeconds: number };
+      completedSession: {
+        visitId: string;
+        tokenNumber: string;
+        durationSeconds: number;
+        outcome: string | null;
+        purchaseAmount: number | null;
+      };
     }>('/api/v1/demo/staff/session/complete', {
       method: 'POST',
       token,
+      body: payload ?? {},
     }),
   updateAvailability: (token: string, availability: 'AVAILABLE' | 'AWAY') =>
     desktopRequest<DemoStaffPersonalSnapshot>('/api/v1/demo/staff/status', {
@@ -118,4 +168,38 @@ export const desktopApi = {
       token,
       body: { availability },
     }),
+  exportPersonalExcel: async (token: string): Promise<{ saved: boolean; filename: string; filePath?: string }> => {
+    const response = await fetch(`${API_BASE_URL}/api/v1/demo/exports/excel?type=staff&datePreset=last_30_days`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`Excel export failed (HTTP ${response.status})`);
+    }
+    const filename =
+      response.headers.get('X-Export-Filename') ??
+      `Oddform_Staff_Performance_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const arrayBuffer = await response.arrayBuffer();
+
+    const bridge = window.oddformDesktop;
+    if (bridge?.files?.saveExcel) {
+      const base64 = arrayBufferToBase64(arrayBuffer);
+      const res = await bridge.files.saveExcel(filename, base64);
+      return { saved: res.saved, filename, filePath: res.filePath };
+    }
+
+    // Browser preview fallback
+    const blob = new Blob([arrayBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    return { saved: true, filename };
+  },
 };

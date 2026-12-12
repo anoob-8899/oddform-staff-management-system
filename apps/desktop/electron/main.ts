@@ -1,5 +1,6 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen } from 'electron';
 import {
   buildWindowState,
   calculateCompactBottomRightBounds,
@@ -171,6 +172,47 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('app:get-version', () => app.getVersion());
   ipcMain.handle('app:get-platform', () => process.platform);
+
+  ipcMain.handle(
+    'files:save-excel',
+    async (_event, rawFilename: unknown, rawBase64: unknown) => {
+      if (typeof rawFilename !== 'string' || typeof rawBase64 !== 'string') {
+        throw new Error('Invalid Excel export payload');
+      }
+      // Enforce safe basename and .xlsx extension only
+      const safeBase = path
+        .basename(rawFilename)
+        .replace(/[^a-zA-Z0-9._-]/g, '_');
+      const finalName = safeBase.toLowerCase().endsWith('.xlsx')
+        ? safeBase
+        : `${safeBase}.xlsx`;
+
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) {
+        throw new Error('Excel file size is out of allowed bounds');
+      }
+
+      const defaultPath = path.join(app.getPath('downloads'), finalName);
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, {
+            title: 'Save Oddform Excel Report',
+            defaultPath,
+            filters: [{ name: 'Microsoft Excel Workbook', extensions: ['xlsx'] }],
+          })
+        : await dialog.showSaveDialog({
+            title: 'Save Oddform Excel Report',
+            defaultPath,
+            filters: [{ name: 'Microsoft Excel Workbook', extensions: ['xlsx'] }],
+          });
+
+      if (result.canceled || !result.filePath) {
+        return { saved: false, canceled: true };
+      }
+
+      await fs.writeFile(result.filePath, buffer);
+      return { saved: true, filePath: result.filePath };
+    },
+  );
 }
 
 app.whenReady().then(() => {

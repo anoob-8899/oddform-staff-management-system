@@ -9,6 +9,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/dist-electron/**',
       '**/release/**',
+      '**/android/**',
       '**/node_modules/**',
       '**/*.d.ts',
     ],

@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Table2,
   Users,
   Wifi,
   WifiOff,
@@ -29,12 +30,15 @@ import {
   ThemeToggle,
 } from '@oddform/ui';
 import type {
+  AnalyticsFilterParams,
   DemoAdminSystemInfo,
   DemoUser,
   DemoWorkspaceSnapshot,
   HealthResponse,
 } from '@oddform/types';
 import { API_BASE_URL, webApi } from '../api';
+import { BusinessIntelligenceView } from './BusinessIntelligenceView';
+import { CustomerActivityReportsPage } from './CustomerActivityReportsPage';
 import {
   availabilityLabel,
   availabilityTone,
@@ -44,13 +48,21 @@ import {
   formatTime,
 } from '../utils/format';
 
-type AdminSection = 'overview' | 'staff' | 'counters' | 'history' | 'reports' | 'settings';
+type AdminSection =
+  | 'overview'
+  | 'activity-reports'
+  | 'reports'
+  | 'staff'
+  | 'counters'
+  | 'history'
+  | 'settings';
 
 export interface AdminWorkspaceProps {
   user: DemoUser;
   token: string;
   snapshot: DemoWorkspaceSnapshot | null;
   socketConnected: boolean;
+  liveSyncNonce: number;
   onRefreshSnapshot: () => Promise<void>;
   onResetComplete: (snapshot: DemoWorkspaceSnapshot) => void;
   onLogout: () => Promise<void>;
@@ -62,10 +74,11 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string; strokeWidth?: number }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'activity-reports', label: 'Customer Activity & Reports', icon: Table2 },
+  { id: 'reports', label: 'Analytics & BI', icon: BarChart3 },
   { id: 'staff', label: 'Staff', icon: Users },
   { id: 'counters', label: 'Counters', icon: MonitorSmartphone },
   { id: 'history', label: 'Activity History', icon: History },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'settings', label: 'System Settings', icon: Settings },
 ];
 
@@ -74,6 +87,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
   token,
   snapshot,
   socketConnected,
+  liveSyncNonce,
   onRefreshSnapshot,
   onResetComplete,
   onLogout,
@@ -81,10 +95,16 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
   const [activeSection, setActiveSection] = useState<AdminSection>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sharedFilters, setSharedFilters] = useState<AnalyticsFilterParams>({
+    datePreset: 'last_30_days',
+  });
+  const [newPurposeInput, setNewPurposeInput] = useState('');
+  const [savingCategories, setSavingCategories] = useState(false);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [systemInfo, setSystemInfo] = useState<DemoAdminSystemInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -116,8 +136,13 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
 
   const handleSync = async () => {
     setRefreshing(true);
+    setSyncError(null);
     try {
       await Promise.all([onRefreshSnapshot(), loadAdminExtras()]);
+    } catch (err) {
+      setSyncError(
+        err instanceof Error ? err.message : 'Unable to sync with centralized backend server.',
+      );
     } finally {
       setRefreshing(false);
     }
@@ -259,7 +284,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => setDiagnosticsOpen(true)}
+                onClick={() => {
+                  setDiagnosticsOpen(true);
+                  void loadAdminExtras();
+                }}
                 leftIcon={<Activity className="h-3.5 w-3.5" strokeWidth={1.75} />}
               >
                 Health
@@ -303,6 +331,30 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
           </div>
 
           <main className="flex-1 overflow-y-auto p-6 space-y-5">
+            {syncError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-4 py-2.5 text-xs text-[var(--status-danger)]"
+              >
+                <span>{syncError}</span>
+                <button
+                  type="button"
+                  onClick={() => setSyncError(null)}
+                  className="underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {!snapshot && activeSection !== 'settings' && (
+              <GlassCard variant="secondary" padding="md">
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Synchronizing live workspace state from centralized backend...
+                </p>
+              </GlassCard>
+            )}
+
             {activeSection === 'overview' && (
               <>
                 {/* Top KPI Strip */}
@@ -459,41 +511,54 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--border-divider)] text-sm">
-                          {filteredStaff.map((member) => (
-                            <tr key={member.id} className="hover:bg-[var(--bg-hover)] transition-colors">
-                              <td className="py-3 pr-3">
-                                <div className="font-medium text-[var(--text-primary)]">
-                                  {member.name}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-secondary)]">
-                                  {member.staffCode} · {member.email}
-                                </div>
-                              </td>
-                              <td className="py-3 px-3 text-xs text-[var(--text-secondary)]">
-                                {member.counterLabel}
-                              </td>
-                              <td className="py-3 px-3">
-                                <StatusBadge
-                                  label={availabilityLabel(member.availability)}
-                                  tone={availabilityTone(member.availability)}
-                                />
-                              </td>
-                              <td className="py-3 px-3 text-xs tabular-nums text-[var(--text-primary)]">
-                                {member.activeSession
-                                  ? `${member.activeSession.tokenNumber} (${formatElapsedSince(
-                                      member.activeSession.startedAt,
-                                      nowMs,
-                                    )})`
-                                  : '—'}
-                              </td>
-                              <td className="py-3 px-3 text-right tabular-nums text-[var(--text-primary)]">
-                                {member.completedToday}
-                              </td>
-                              <td className="py-3 pl-3 text-right tabular-nums text-xs text-[var(--text-secondary)]">
-                                {formatDuration(member.averageDurationSeconds)}
+                          {filteredStaff.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="py-6 text-center text-xs text-[var(--text-secondary)]"
+                              >
+                                {searchQuery.trim()
+                                  ? `No staff members match "${searchQuery.trim()}".`
+                                  : 'No staff records available.'}
                               </td>
                             </tr>
-                          ))}
+                          ) : (
+                            filteredStaff.map((member) => (
+                              <tr key={member.id} className="hover:bg-[var(--bg-hover)] transition-colors">
+                                <td className="py-3 pr-3">
+                                  <div className="font-medium text-[var(--text-primary)]">
+                                    {member.name}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--text-secondary)]">
+                                    {member.staffCode} · {member.email}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3 text-xs text-[var(--text-secondary)]">
+                                  {member.counterLabel}
+                                </td>
+                                <td className="py-3 px-3">
+                                  <StatusBadge
+                                    label={availabilityLabel(member.availability)}
+                                    tone={availabilityTone(member.availability)}
+                                  />
+                                </td>
+                                <td className="py-3 px-3 text-xs tabular-nums text-[var(--text-primary)]">
+                                  {member.activeSession
+                                    ? `${member.activeSession.tokenNumber} (${formatElapsedSince(
+                                        member.activeSession.startedAt,
+                                        nowMs,
+                                      )})`
+                                    : '—'}
+                                </td>
+                                <td className="py-3 px-3 text-right tabular-nums text-[var(--text-primary)]">
+                                  {member.completedToday}
+                                </td>
+                                <td className="py-3 pl-3 text-right tabular-nums text-xs text-[var(--text-secondary)]">
+                                  {formatDuration(member.averageDurationSeconds)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -697,108 +762,141 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
                 </div>
 
                 <div className="space-y-2">
-                  {historyList.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="glass-card-secondary flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm text-[var(--text-primary)]">{entry.message}</div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
-                          {entry.actorName} ({entry.actorRole})
-                          {entry.counterLabel ? ` · ${entry.counterLabel}` : ''}
+                  {historyList.length === 0 ? (
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      No activity events recorded yet.
+                    </p>
+                  ) : (
+                    historyList.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="glass-card-secondary flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm text-[var(--text-primary)]">{entry.message}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            {entry.actorName} ({entry.actorRole})
+                            {entry.counterLabel ? ` · ${entry.counterLabel}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                            {formatTime(entry.timestamp)}
+                          </div>
+                          <div className="text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                            {entry.type.replace(/_/g, ' ')}
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-xs text-[var(--text-secondary)] tabular-nums">
-                          {formatTime(entry.timestamp)}
-                        </div>
-                        <div className="text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                          {entry.type.replace(/_/g, ' ')}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </GlassCard>
             )}
 
+            {activeSection === 'activity-reports' && (
+              <CustomerActivityReportsPage
+                token={token}
+                filters={sharedFilters}
+                onFiltersChange={setSharedFilters}
+                onClearFilters={() => setSharedFilters({ datePreset: 'last_30_days' })}
+                categories={snapshot?.categories}
+                socketConnected={socketConnected}
+                liveSyncNonce={liveSyncNonce}
+                nowMs={nowMs}
+              />
+            )}
+
             {activeSection === 'reports' && (
-              <div className="space-y-4">
-                <GlassCard variant="primary" padding="lg">
-                  <div className="flex items-center justify-between gap-3 mb-4">
-                    <div>
-                      <h2 className="text-sm font-medium text-[var(--text-primary)]">
-                        Operational Reports Preview
-                      </h2>
-                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                        Live summary derived from centralized demonstration session completions.
-                      </p>
-                    </div>
-                    <DemoBadge label="Provisional Demo Metrics" />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <GlassCard variant="secondary" padding="md">
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                        Total Customers Served
-                      </p>
-                      <div className="mt-1.5 text-3xl font-light text-[var(--text-primary)] tabular-nums">
-                        {summary?.customersAttendedToday ?? 0}
-                      </div>
-                    </GlassCard>
-                    <GlassCard variant="secondary" padding="md">
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                        Average Handling Time
-                      </p>
-                      <div className="mt-1.5 text-3xl font-light text-[var(--text-primary)] tabular-nums">
-                        {formatDuration(summary?.averageDurationSeconds ?? 0)}
-                      </div>
-                    </GlassCard>
-                    <GlassCard variant="secondary" padding="md">
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                        Active Sessions Now
-                      </p>
-                      <div className="mt-1.5 text-3xl font-light text-[var(--accent-start)] tabular-nums">
-                        {summary?.activeSessionsCount ?? 0}
-                      </div>
-                    </GlassCard>
-                  </div>
-
-                  <div className="mt-5 space-y-3">
-                    {staffList.map((member) => {
-                      const total = Math.max(1, summary?.customersAttendedToday ?? 1);
-                      const sharePct = Math.round((member.completedToday / total) * 100);
-                      return (
-                        <div key={member.id} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {member.name} ({member.counterLabel})
-                            </span>
-                            <span className="text-[var(--text-secondary)] tabular-nums">
-                              {member.completedToday} served ({sharePct}%) · Avg{' '}
-                              {formatDuration(member.averageDurationSeconds)}
-                            </span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-card-secondary)]">
-                            <div
-                              className="h-full rounded-full transition-all duration-300"
-                              style={{
-                                width: `${sharePct}%`,
-                                background: 'var(--accent-gradient)',
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </GlassCard>
-              </div>
+              <BusinessIntelligenceView
+                token={token}
+                filters={sharedFilters}
+                onFiltersChange={setSharedFilters}
+                onClearFilters={() => setSharedFilters({ datePreset: 'last_30_days' })}
+                categories={snapshot?.categories}
+                liveSyncNonce={liveSyncNonce}
+              />
             )}
 
             {activeSection === 'settings' && (
               <div className="space-y-4">
+                <GlassCard variant="primary" padding="lg">
+                  <h2 className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+                    Configurable Visit Purpose Categories
+                  </h2>
+                  <p className="mt-1 mb-3 text-xs text-[var(--text-secondary)]">
+                    Administrators can customize visit purpose options synchronized across Staff
+                    Desktop, Android Mobile, and Reporting filters.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 mb-3">
+                    {(snapshot?.categories.visitPurposes ?? []).map((purpose) => (
+                      <span
+                        key={purpose}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-glass-subtle)] bg-[var(--bg-card-secondary-glass)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                      >
+                        <span>{purpose}</span>
+                        {(snapshot?.categories.visitPurposes.length ?? 0) > 1 && (
+                          <button
+                            type="button"
+                            disabled={savingCategories}
+                            onClick={async () => {
+                              if (!snapshot?.categories) return;
+                              setSavingCategories(true);
+                              try {
+                                await webApi.updateCategories(token, {
+                                  ...snapshot.categories,
+                                  visitPurposes: snapshot.categories.visitPurposes.filter(
+                                    (p) => p !== purpose,
+                                  ),
+                                });
+                                await onRefreshSnapshot();
+                              } finally {
+                                setSavingCategories(false);
+                              }
+                            }}
+                            className="text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
+                            aria-label={`Remove ${purpose}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 max-w-md">
+                    <Input
+                      placeholder="Add new visit purpose..."
+                      value={newPurposeInput}
+                      onChange={(e) => setNewPurposeInput(e.target.value)}
+                    />
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={savingCategories}
+                      disabled={!newPurposeInput.trim() || !snapshot?.categories}
+                      onClick={async () => {
+                        if (!snapshot?.categories || !newPurposeInput.trim()) return;
+                        setSavingCategories(true);
+                        try {
+                          await webApi.updateCategories(token, {
+                            ...snapshot.categories,
+                            visitPurposes: [
+                              ...snapshot.categories.visitPurposes,
+                              newPurposeInput.trim(),
+                            ],
+                          });
+                          setNewPurposeInput('');
+                          await onRefreshSnapshot();
+                        } finally {
+                          setSavingCategories(false);
+                        }
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                </GlassCard>
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <GlassCard variant="primary" padding="lg">
                     <h2 className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">

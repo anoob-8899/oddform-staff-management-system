@@ -76,7 +76,7 @@ export function getTargetDisplay(win?: BrowserWindow | null): Display {
   if (win && !win.isDestroyed()) {
     return screen.getDisplayMatching(win.getBounds());
   }
-  return screen.getPrimaryDisplay();
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
 }
 
 export function dockWindowBottomRight(

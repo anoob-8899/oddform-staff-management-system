@@ -27,13 +27,28 @@ export type RealtimeServer = SocketIOServer<
 export interface RealtimeController {
   io: RealtimeServer;
   broadcastStateUpdate: (affectedStaffIds?: DemoAccountId[]) => void;
+  broadcastInteractionUpdate: (
+    eventType: 'CREATED' | 'UPDATED' | 'RESET',
+    record?: import('@oddform/types').CustomerInteractionRecord,
+  ) => void;
   disconnectSessionToken: (token: string, reason: string) => void;
   getConnectedClients: () => number;
 }
 
+const CAPACITOR_MOBILE_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+]);
+
 export function isOriginAllowed(origin: string | undefined): boolean {
-  // Allow same-origin / non-browser requests and packaged Electron file:// renderer
-  if (!origin || origin === 'null' || origin.startsWith('file://')) {
+  // Allow same-origin / non-browser requests, packaged Electron file:// renderer, and Capacitor Android WebView
+  if (
+    !origin ||
+    origin === 'null' ||
+    origin.startsWith('file://') ||
+    CAPACITOR_MOBILE_ORIGINS.has(origin)
+  ) {
     return true;
   }
   return env.CORS_ALLOWED_ORIGINS.includes(origin);
@@ -175,6 +190,23 @@ export function createRealtimeServer(httpServer: HttpServer): RealtimeController
     }
   };
 
+  const broadcastInteractionUpdate = (
+    eventType: 'CREATED' | 'UPDATED' | 'RESET',
+    record?: import('@oddform/types').CustomerInteractionRecord,
+  ): void => {
+    const payload = {
+      eventType,
+      record,
+      serverTime: new Date().toISOString(),
+    };
+    io.to('role:ADMIN').to('role:MANAGER').emit('demo:interaction-updated', payload);
+    if (record?.staffId) {
+      io.to(`user:${record.staffId}`).emit('demo:interaction-updated', payload);
+    } else if (eventType === 'RESET') {
+      io.to('role:STAFF').emit('demo:interaction-updated', payload);
+    }
+  };
+
   const disconnectSessionToken = (token: string, reason: string): void => {
     for (const socket of io.sockets.sockets.values()) {
       if (socket.data.token === token) {
@@ -187,6 +219,7 @@ export function createRealtimeServer(httpServer: HttpServer): RealtimeController
   return {
     io,
     broadcastStateUpdate,
+    broadcastInteractionUpdate,
     disconnectSessionToken,
     getConnectedClients: () => io.engine.clientsCount,
   };

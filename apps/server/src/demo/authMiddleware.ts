@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { DemoUser, UserRole } from '@oddform/types';
+import { env } from '../config/env.js';
 import { ApiError } from '../middleware/index.js';
 import { isDemoModeEnabled } from './demoAccounts.js';
 import { demoStore } from './demoStore.js';
@@ -16,7 +17,26 @@ export function requireDemoMode(_req: Request, _res: Response, next: NextFunctio
       new ApiError(
         403,
         'DEMO_MODE_DISABLED',
-        'Demonstration authentication is disabled. Set DEMO_MODE=true in a non-production environment.',
+        'Demonstration authentication is disabled. Set DEMO_MODE=true in development, or DEMO_MODE=true with DEMO_HOSTED_ENABLED=true for a hosted demo environment.',
+      ),
+    );
+    return;
+  }
+  next();
+}
+
+export function requireDemoAccessKey(req: Request, _res: Response, next: NextFunction): void {
+  if (!env.DEMO_ACCESS_KEY) {
+    next();
+    return;
+  }
+  const provided = req.headers['x-demo-access-key'];
+  if (typeof provided !== 'string' || provided.trim() !== env.DEMO_ACCESS_KEY) {
+    next(
+      new ApiError(
+        403,
+        'DEMO_ACCESS_KEY_REQUIRED',
+        'A valid X-Demo-Access-Key header is required for this hosted demonstration environment.',
       ),
     );
     return;

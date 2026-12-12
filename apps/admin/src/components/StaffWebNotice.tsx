@@ -34,10 +34,14 @@ export const StaffWebNotice: React.FC<StaffWebNoticeProps> = ({ user, onLogout }
           </div>
 
           <p className="mt-4 text-xs leading-relaxed text-[var(--text-secondary)]">
-            Staff accounts operate inside the compact native Windows Electron desktop application
-            docked to the bottom-right corner of the screen. Administrator and Manager workspaces
-            are restricted to their respective roles and cannot be accessed from a Staff session.
+            Open <strong>Oddform Staff Workspace</strong> from the Windows Start menu, then sign in
+            there as {user.name} to use your counter.
           </p>
+          {import.meta.env.DEV && (
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              Running from source? Run <code>npm.cmd run dev:desktop</code> from the project folder.
+            </p>
+          )}
 
           <div className="mt-5 flex justify-end">
             <Button

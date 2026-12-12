@@ -23,8 +23,9 @@
     "build": "npm run build:packages && npm run build:server && npm run build:admin && npm run build:desktop",
     "package:desktop:win": "npm run build:packages && npm run package:win --workspace=@oddform/desktop",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspace=@oddform/server",
     "lint": "eslint .",
-    "check": "npm run typecheck && npm run lint && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",
@@ -43,6 +44,6 @@
     "esbuild@0.25.12": true
   },
   "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4.40.0"
+    "rollup": "$rollup"
   }
 }

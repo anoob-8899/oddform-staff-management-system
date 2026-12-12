@@ -11,21 +11,42 @@ export interface DemoAccountRecord {
 
 /**
  * Explicit DEMO_MODE gate.
- * Demonstration accounts and quick-login are strictly disabled in production,
- * even if DEMO_MODE were accidentally set in a production environment.
+ * In production, demonstration accounts remain strictly disabled even if DEMO_MODE=true,
+ * unless DEMO_HOSTED_ENABLED=true is also explicitly set for a dedicated hosted client demo.
  */
 export function isDemoModeEnabled(): boolean {
-  return env.DEMO_MODE === true && env.NODE_ENV !== 'production';
+  if (!env.DEMO_MODE) {
+    return false;
+  }
+  if (env.NODE_ENV === 'production') {
+    return env.DEMO_HOSTED_ENABLED === true;
+  }
+  return true;
 }
 
 /**
- * Isolated demonstration accounts for Phase 1.2 client presentations.
+ * Quick one-click demo login buttons are enabled by default in local non-production dev,
+ * and disabled by default in hosted production demos unless DEMO_QUICK_LOGIN_ENABLED=true.
+ */
+export function isQuickLoginEnabled(): boolean {
+  if (!isDemoModeEnabled()) {
+    return false;
+  }
+  if (env.DEMO_QUICK_LOGIN_ENABLED !== undefined) {
+    return env.DEMO_QUICK_LOGIN_ENABLED;
+  }
+  return env.NODE_ENV !== 'production';
+}
+
+/**
+ * Isolated demonstration accounts for client presentations.
  * Passwords are stored exclusively as salted scrypt hashes — never plaintext.
  */
 const DEMO_ACCOUNTS: readonly DemoAccountRecord[] = [
   {
     user: {
       id: 'demo-admin',
+      username: 'admin',
       name: 'Demo Admin',
       email: 'admin@oddform.demo',
       role: 'ADMIN',
@@ -38,6 +59,7 @@ const DEMO_ACCOUNTS: readonly DemoAccountRecord[] = [
   {
     user: {
       id: 'demo-manager',
+      username: 'manager',
       name: 'Demo Manager',
       email: 'manager@oddform.demo',
       role: 'MANAGER',
@@ -50,14 +72,15 @@ const DEMO_ACCOUNTS: readonly DemoAccountRecord[] = [
   {
     user: {
       id: 'demo-staff-01',
-      name: 'Demo Staff 01',
+      username: 'staff1',
+      name: 'Anu',
       email: 'staff01@oddform.demo',
       role: 'STAFF',
       staffCode: 'STF-01',
       assignedCounterId: 'counter-01',
       assignedCounterLabel: 'Counter 01',
     },
-    quickAccessLabel: 'Login as Staff 01',
+    quickAccessLabel: 'Login as Anu (Counter 01)',
     passwordSalt: '47c5f159e6e42a0eb854a32951f38f5f',
     passwordHash:
       'd5b3effabe344424248eddcdb1926604e56d14d41b2629f651ab960fc48f7ad01c22309a924a83ceeefae4f3570878b748812bdc05b5177df22e551ce68708af',
@@ -65,23 +88,28 @@ const DEMO_ACCOUNTS: readonly DemoAccountRecord[] = [
   {
     user: {
       id: 'demo-staff-02',
-      name: 'Demo Staff 02',
+      username: 'staff2',
+      name: 'Joel',
       email: 'staff02@oddform.demo',
       role: 'STAFF',
       staffCode: 'STF-02',
       assignedCounterId: 'counter-02',
       assignedCounterLabel: 'Counter 02',
     },
-    quickAccessLabel: 'Login as Staff 02',
+    quickAccessLabel: 'Login as Joel (Counter 02)',
     passwordSalt: 'fd31768fa01f09b63d6054b734673659',
     passwordHash:
       'a733dec5a08d9378655fab4998ee441cf69d4f32c73d8a66f735e4fb9a1ed6591f485130f3baf4e03009dfeee8ee115e1268bc65c960c350ad8391e07854486d',
   },
 ] as const;
 
-export function findDemoAccountByEmail(email: string): DemoAccountRecord | undefined {
-  const normalized = email.trim().toLowerCase();
-  return DEMO_ACCOUNTS.find((record) => record.user.email.toLowerCase() === normalized);
+export function findDemoAccountByEmail(identifier: string): DemoAccountRecord | undefined {
+  const normalized = identifier.trim().toLowerCase();
+  return DEMO_ACCOUNTS.find(
+    (record) =>
+      record.user.email.toLowerCase() === normalized ||
+      record.user.username.toLowerCase() === normalized,
+  );
 }
 
 export function findDemoAccountById(id: DemoAccountId): DemoAccountRecord | undefined {
@@ -98,11 +126,12 @@ export function verifyDemoPassword(record: DemoAccountRecord, candidatePassword:
 }
 
 export function getQuickAccessAccounts(): DemoQuickAccessAccount[] {
-  if (!isDemoModeEnabled()) {
+  if (!isQuickLoginEnabled()) {
     return [];
   }
   return DEMO_ACCOUNTS.map((record) => ({
     id: record.user.id,
+    username: record.user.username,
     label: record.quickAccessLabel,
     name: record.user.name,
     email: record.user.email,
@@ -113,6 +142,7 @@ export function getQuickAccessAccounts(): DemoQuickAccessAccount[] {
 
 export function listDemoAccountsForAdmin(): Array<{
   id: DemoAccountId;
+  username: string;
   name: string;
   email: string;
   role: DemoUser['role'];
@@ -120,6 +150,7 @@ export function listDemoAccountsForAdmin(): Array<{
 }> {
   return DEMO_ACCOUNTS.map((record) => ({
     id: record.user.id,
+    username: record.user.username,
     name: record.user.name,
     email: record.user.email,
     role: record.user.role,

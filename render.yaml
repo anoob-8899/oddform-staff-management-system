@@ -1,0 +1,47 @@
+# Render Blueprint — Oddform Staff Management System Backend
+# Deploys @oddform/server (Express + Socket.IO) with isolated PostgreSQL demo persistence.
+# Uses free-tier plans by default; upgrade only with explicit approval.
+
+services:
+  - type: web
+    name: oddform-staff-server
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci && npm run build:packages && npm run build:server
+    startCommand: npm run start --workspace=@oddform/server
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: LOG_LEVEL
+        value: info
+      - key: DEMO_MODE
+        value: "true"
+      - key: DEMO_HOSTED_ENABLED
+        value: "true"
+      - key: DEMO_QUICK_LOGIN_ENABLED
+        value: "false"
+      - key: DEMO_SESSION_TTL_HOURS
+        value: "12"
+      - key: PGSSLMODE
+        value: prefer
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: oddform-demo-db
+          property: connectionString
+
+databases:
+  - name: oddform-demo-db
+    plan: free
+    region: singapore
+    databaseName: oddform_demo
+    user: oddform_demo_user

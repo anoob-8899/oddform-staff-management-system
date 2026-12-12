@@ -5,12 +5,14 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   Home,
   LogOut,
   PlayCircle,
   RefreshCw,
   Settings,
+  UserPlus,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -20,6 +22,7 @@ import {
   DemoBadge,
   GlassCard,
   LoginScreen,
+  ModalDialog,
   StatusBadge,
   ThemeSelector,
   type BottomNavItem,
@@ -37,6 +40,7 @@ import type {
   StaffAvailability,
 } from '@oddform/types';
 import {
+  ADMIN_PORTAL_URL,
   desktopApi,
   getDesktopStoredToken,
   setDesktopStoredToken,
@@ -63,7 +67,12 @@ function formatElapsedSince(isoTimestamp: string, nowMs: number): string {
 function formatTime(isoTimestamp: string): string {
   const date = new Date(isoTimestamp);
   if (Number.isNaN(date.getTime())) return isoTimestamp;
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return date.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 function availabilityLabel(state: StaffAvailability): string {
@@ -97,6 +106,18 @@ export const App: React.FC = () => {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastCompletedNote, setLastCompletedNote] = useState<string | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+
+  // Compact Completion Form Modal state (Phase 5)
+  const [completeModalOpen, setCompleteModalOpen] = useState(false);
+  const [outcome, setOutcome] = useState('Purchased');
+  const [purchaseAmount, setPurchaseAmount] = useState('');
+  const [lostReason, setLostReason] = useState('');
+  const [followUpRequired, setFollowUpRequired] = useState(false);
+  const [followUpDate, setFollowUpDate] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
   // 1-second clock for active session timer (derived from server startedAt; unaffected by theme switches)
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -140,29 +161,24 @@ export const App: React.FC = () => {
   }, [fetchHealth]);
 
   // Load demo config
-  useEffect(() => {
-    let active = true;
-    const loadConfig = async () => {
-      setConfigLoading(true);
-      setConnectionError(null);
-      try {
-        const data = await desktopApi.getDemoConfig();
-        if (active) setConfig(data);
-      } catch (err) {
-        if (active) {
-          setConnectionError(
-            err instanceof Error ? err.message : 'Unable to reach centralized backend server.',
-          );
-        }
-      } finally {
-        if (active) setConfigLoading(false);
-      }
-    };
-    void loadConfig();
-    return () => {
-      active = false;
-    };
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true);
+    setConnectionError(null);
+    try {
+      const data = await desktopApi.getDemoConfig();
+      setConfig(data);
+    } catch (err) {
+      setConnectionError(
+        err instanceof Error ? err.message : 'Unable to reach centralized backend server.',
+      );
+    } finally {
+      setConfigLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
 
   // Restore session from per-window sessionStorage
   useEffect(() => {
@@ -227,8 +243,24 @@ export const App: React.FC = () => {
       setSocketConnected(false);
     });
 
+    socket.on('connect_error', (err) => {
+      setSocketConnected(false);
+      if (err.message === 'SESSION_INVALID' || err.message === 'UNAUTHORIZED') {
+        setDesktopStoredToken(null);
+        setToken(null);
+        setUser(null);
+        setSnapshot(null);
+        setConnectionError('Your session expired or the server restarted. Please sign in again.');
+      }
+    });
+
     socket.on('demo:staff-updated', (nextSnapshot) => {
       setSnapshot(nextSnapshot);
+      const latestEvent = nextSnapshot.history[0];
+      if (latestEvent?.type === 'SYSTEM_RESET' || nextSnapshot.staff.activeSession) {
+        setLastCompletedNote(null);
+        setActionError(null);
+      }
     });
 
     socket.on('demo:session-invalidated', () => {
@@ -272,7 +304,8 @@ export const App: React.FC = () => {
     setLastCompletedNote(null);
   };
 
-  const handleLogout = async () => {
+  const executeLogout = async () => {
+    setLogoutConfirmOpen(false);
     const currentToken = token;
     socketRef.current?.disconnect();
     socketRef.current = null;
@@ -292,13 +325,39 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleAttendCustomer = async () => {
+  const handleLogout = async () => {
+    if (snapshot?.staff.activeSession) {
+      setLogoutConfirmOpen(true);
+      return;
+    }
+    await executeLogout();
+  };
+
+  const handleRegisterArrival = async () => {
+    if (!token || actionLoading) return;
+    setActionLoading(true);
+    setActionError(null);
+    try {
+      await desktopApi.registerArrival(token, 'Product Enquiry');
+      const updated = await desktopApi.getStaffSnapshot(token);
+      setSnapshot(updated);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to register customer arrival.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAttendCustomer = async (visitId?: string) => {
     if (!token || actionLoading) return;
     setActionLoading(true);
     setActionError(null);
     setLastCompletedNote(null);
     try {
-      const updated = await desktopApi.startCustomerSession(token);
+      const updated = await desktopApi.startCustomerSession(
+        token,
+        visitId ? { visitId } : undefined,
+      );
       setSnapshot(updated);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to start customer session.');
@@ -307,22 +366,71 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleCompleteSession = async () => {
+  const handlePurposeChange = async (nextPurpose: string) => {
+    if (!token || !activeSession) return;
+    try {
+      const updated = await desktopApi.updateSessionPurpose(token, nextPurpose);
+      setSnapshot(updated);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update visit purpose.');
+    }
+  };
+
+  const openCompletionForm = () => {
+    setOutcome('Purchased');
+    setPurchaseAmount('');
+    setLostReason('');
+    setFollowUpRequired(false);
+    setFollowUpDate('');
+    setRemarks('');
+    setCompleteModalOpen(true);
+  };
+
+  const handleConfirmCompleteSession = async () => {
     if (!token || actionLoading) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const res = await desktopApi.completeCustomerSession(token);
+      const parsedAmount =
+        outcome === 'Purchased' && purchaseAmount.trim() !== ''
+          ? Number(purchaseAmount)
+          : null;
+      const res = await desktopApi.completeCustomerSession(token, {
+        visitPurpose: activeSession?.visitPurpose,
+        serviceOutcome: outcome,
+        purchaseAmount: parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : null,
+        unsuccessfulSaleReason: lostReason || null,
+        followUpRequired: followUpRequired || outcome === 'Follow-up Required',
+        followUpDate: (followUpRequired || outcome === 'Follow-up Required') && followUpDate ? followUpDate : null,
+        remarks: remarks.trim() || undefined,
+      });
       setSnapshot(res.snapshot);
+      setCompleteModalOpen(false);
       setLastCompletedNote(
-        `Completed Token #${res.completedSession.tokenNumber} in ${formatTimer(
+        `Completed #${res.completedSession.tokenNumber} (${formatTimer(
           res.completedSession.durationSeconds,
-        )}`,
+        )}) · ${res.completedSession.outcome ?? 'Done'}`,
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to complete customer session.');
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleExportPersonalExcel = async () => {
+    if (!token || exportingExcel) return;
+    setExportingExcel(true);
+    setExportFeedback(null);
+    try {
+      const res = await desktopApi.exportPersonalExcel(token);
+      if (res.saved) {
+        setExportFeedback(`Saved ${res.filename}`);
+      }
+    } catch (err) {
+      setExportFeedback(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setExportingExcel(false);
     }
   };
 
@@ -380,6 +488,7 @@ export const App: React.FC = () => {
               quickAccessAccounts={config?.quickAccessAccounts ?? []}
               configLoading={configLoading}
               connectionError={connectionError}
+              onRetryConnection={() => void loadConfig()}
               onManualLogin={handleManualLogin}
               onQuickLogin={handleQuickLogin}
             />
@@ -406,7 +515,7 @@ export const App: React.FC = () => {
               <div className="mt-2.5 flex items-center gap-1.5 rounded-[12px] border border-[var(--border-glass-subtle)] bg-[var(--bg-card-secondary-glass)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] select-text">
                 <ExternalLink className="h-3.5 w-3.5 text-[var(--accent-start)] shrink-0" />
                 <span>
-                  http://localhost:5174/{user.role === 'ADMIN' ? 'admin' : 'manager'}
+                  {ADMIN_PORTAL_URL}/{user.role === 'ADMIN' ? 'admin' : 'manager'}
                 </span>
               </div>
 
@@ -424,7 +533,7 @@ export const App: React.FC = () => {
         ) : (
           /* Authenticated Staff 01 / Staff 02 Workspace */
           <>
-            <main className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+            <main className="flex-1 overflow-y-auto px-3.5 py-2 space-y-2">
               {/* Top Demo Mode + Live Sync Indicator */}
               <div className="flex items-center justify-between gap-2">
                 <DemoBadge label="DEMONSTRATION MODE" />
@@ -456,14 +565,14 @@ export const App: React.FC = () => {
               {activeTab === 'home' && (
                 <>
                   {/* Staff & Counter Identity Card */}
-                  <GlassCard variant="primary" padding="md">
+                  <GlassCard variant="primary" padding="sm">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">
                           {staff?.counterLabel ?? user.assignedCounterLabel ?? 'Counter'} ·{' '}
                           {staff?.staffCode ?? user.staffCode ?? 'STAFF'}
                         </p>
-                        <h1 className="mt-0.5 text-lg font-light tracking-[0.01em] text-[var(--text-primary)] truncate">
+                        <h1 className="text-base font-light tracking-[0.01em] text-[var(--text-primary)] truncate">
                           {staff?.name ?? user.name}
                         </h1>
                       </div>
@@ -485,7 +594,7 @@ export const App: React.FC = () => {
                     </div>
 
                     {/* Status Update Controls */}
-                    <div className="mt-3 grid grid-cols-2 gap-1.5">
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         disabled={actionLoading || Boolean(activeSession) || staff?.availability === 'AVAILABLE'}
@@ -514,7 +623,7 @@ export const App: React.FC = () => {
                   </GlassCard>
 
                   {/* Customer Session Workflow Card */}
-                  <GlassCard variant="primary" padding="md">
+                  <GlassCard variant="primary" padding="sm">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">
                         {activeSession ? 'Active Customer Session' : 'Customer Session'}
@@ -527,17 +636,17 @@ export const App: React.FC = () => {
 
                     {activeSession ? (
                       <>
-                        <div className="mt-2 flex items-baseline justify-between">
+                        <div className="mt-1.5 flex items-baseline justify-between">
                           <div>
-                            <div className="text-xl font-light tracking-[0.02em] text-[var(--text-primary)] tabular-nums">
+                            <div className="text-lg font-light tracking-[0.02em] text-[var(--text-primary)] tabular-nums">
                               Token #{activeSession.tokenNumber}
                             </div>
-                            <p className="text-xs text-[var(--text-secondary)]">
+                            <p className="text-[11px] text-[var(--text-secondary)]">
                               Started {formatTime(activeSession.startedAt)}
                             </p>
                           </div>
                           <div className="text-right">
-                            <div className="text-2xl font-light tracking-[0.04em] text-[var(--text-primary)] tabular-nums">
+                            <div className="text-xl font-light tracking-[0.04em] text-[var(--text-primary)] tabular-nums">
                               {formatElapsedSince(activeSession.startedAt, nowMs)}
                             </div>
                             <p className="text-[10px] uppercase tracking-[0.08em] text-[var(--text-secondary)]">
@@ -546,12 +655,32 @@ export const App: React.FC = () => {
                           </div>
                         </div>
 
+                        {/* Visit Purpose Selector while attending */}
+                        <div className="mt-2">
+                          <label className="block text-[10px] uppercase tracking-[0.08em] text-[var(--text-secondary)] mb-1">
+                            Visit Purpose
+                          </label>
+                          <select
+                            value={activeSession.visitPurpose}
+                            onChange={(e) => void handlePurposeChange(e.target.value)}
+                            className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
+                          >
+                            {(snapshot?.categories.visitPurposes ?? ['Product Enquiry', 'Product Purchase']).map(
+                              (p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </div>
+
                         <Button
                           variant="primary"
                           size="md"
-                          className="mt-4 w-full"
+                          className="mt-2.5 w-full"
                           loading={actionLoading}
-                          onClick={() => void handleCompleteSession()}
+                          onClick={openCompletionForm}
                           leftIcon={<CheckCircle2 className="h-4 w-4" strokeWidth={1.75} />}
                         >
                           Complete Customer Session
@@ -559,29 +688,73 @@ export const App: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <div className="mt-2">
-                          <div className="text-base font-light text-[var(--text-primary)]">
+                        <div className="mt-1.5">
+                          <div className="text-sm font-light text-[var(--text-primary)]">
                             {staff?.availability === 'AWAY'
                               ? 'Counter paused while Away'
                               : 'Ready to attend next customer'}
                           </div>
-                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                          <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                             {lastCompletedNote ??
-                              'Press Attend Customer to begin a live synchronized session.'}
+                              'Select a waiting customer or start a walk-in session.'}
                           </p>
                         </div>
 
-                        <Button
-                          variant="primary"
-                          size="md"
-                          className="mt-4 w-full"
-                          loading={actionLoading}
-                          disabled={staff?.availability === 'AWAY'}
-                          onClick={() => void handleAttendCustomer()}
-                          leftIcon={<PlayCircle className="h-4 w-4" strokeWidth={1.75} />}
-                        >
-                          Attend Customer
-                        </Button>
+                        {/* Waiting Queue Compact Strip */}
+                        {(snapshot?.waitingQueue.length ?? 0) > 0 && (
+                          <div className="mt-2 space-y-1">
+                            <div className="text-[10px] uppercase tracking-[0.08em] text-[var(--text-secondary)]">
+                              Waiting Queue ({snapshot?.waitingQueue.length})
+                            </div>
+                            {snapshot?.waitingQueue.slice(0, 2).map((w) => (
+                              <div
+                                key={w.visitId}
+                                className="flex items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-card-secondary-glass)] px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="min-w-0 truncate">
+                                  <span className="font-medium text-[var(--text-primary)]">
+                                    #{w.tokenNumber}
+                                  </span>{' '}
+                                  <span className="text-[var(--text-secondary)]">
+                                    · {w.visitPurpose} ({formatElapsedSince(w.arrivalTime, nowMs)})
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={actionLoading || staff?.availability === 'AWAY'}
+                                  onClick={() => void handleAttendCustomer(w.visitId)}
+                                  className="rounded-full btn-primary-pill px-2.5 py-0.5 text-[10px] font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                                >
+                                  Attend
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="mt-2.5 flex items-center gap-1.5">
+                          <Button
+                            variant="primary"
+                            size="md"
+                            className="flex-1"
+                            loading={actionLoading}
+                            disabled={staff?.availability === 'AWAY'}
+                            onClick={() => void handleAttendCustomer()}
+                            leftIcon={<PlayCircle className="h-4 w-4" strokeWidth={1.75} />}
+                          >
+                            Start Attending
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="md"
+                            loading={actionLoading}
+                            onClick={() => void handleRegisterArrival()}
+                            title="Register waiting customer arrival"
+                            leftIcon={<UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                          >
+                            Arrival
+                          </Button>
+                        </div>
                       </>
                     )}
                   </GlassCard>
@@ -615,14 +788,34 @@ export const App: React.FC = () => {
 
               {activeTab === 'activity' && (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                      My Activity History
-                    </h2>
-                    <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                      {snapshot?.history.length ?? 0} events
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+                        My Interactions &amp; Stats
+                      </h2>
+                      <span className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                        30d: {snapshot?.personalStats.totalHandled30Days ?? 0} handled ·{' '}
+                        {snapshot?.personalStats.conversionRatePercent !== null &&
+                        snapshot?.personalStats.conversionRatePercent !== undefined
+                          ? `${snapshot.personalStats.conversionRatePercent}% conv`
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={exportingExcel}
+                      onClick={() => void handleExportPersonalExcel()}
+                      leftIcon={<Download className="h-3 w-3" strokeWidth={1.75} />}
+                    >
+                      Excel
+                    </Button>
                   </div>
+                  {exportFeedback && (
+                    <div className="rounded-[10px] bg-[var(--bg-card-secondary-glass)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]">
+                      {exportFeedback}
+                    </div>
+                  )}
                   {(snapshot?.history ?? []).length === 0 ? (
                     <GlassCard variant="secondary" padding="sm">
                       <p className="text-xs text-[var(--text-secondary)]">
@@ -724,7 +917,7 @@ export const App: React.FC = () => {
               )}
             </main>
 
-            <footer className="px-3.5 pb-3 pt-1">
+            <footer className="px-3.5 pb-2.5 pt-1">
               <BottomNav
                 items={navItems}
                 activeId={activeTab}
@@ -734,6 +927,148 @@ export const App: React.FC = () => {
           </>
         )}
       </div>
+
+      {/* Compact Session Completion Modal (Phase 5) */}
+      <ModalDialog
+        open={completeModalOpen}
+        onClose={() => setCompleteModalOpen(false)}
+        title="Complete Interaction"
+        subtitle={
+          activeSession
+            ? `Token #${activeSession.tokenNumber} · ${activeSession.visitPurpose}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCompleteModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={actionLoading}
+              onClick={() => void handleConfirmCompleteSession()}
+            >
+              Confirm Complete
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2.5 text-xs">
+          <div>
+            <label className="block text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+              Service Outcome
+            </label>
+            <select
+              value={outcome}
+              onChange={(e) => setOutcome(e.target.value)}
+              className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
+            >
+              {(snapshot?.categories.serviceOutcomes ?? ['Purchased', 'Enquiry Only', 'Service Completed']).map(
+                (o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+
+          {outcome === 'Purchased' && (
+            <div>
+              <label className="block text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                Purchase Amount (₹ INR, Optional)
+              </label>
+              <input
+                type="number"
+                min={0}
+                placeholder="e.g. 8500"
+                value={purchaseAmount}
+                onChange={(e) => setPurchaseAmount(e.target.value)}
+                className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+              />
+            </div>
+          )}
+
+          {outcome !== 'Purchased' && outcome !== 'Service Completed' && outcome !== 'Complaint Resolved' && (
+            <div>
+              <label className="block text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                Unsuccessful Sale Reason (Optional)
+              </label>
+              <select
+                value={lostReason}
+                onChange={(e) => setLostReason(e.target.value)}
+                className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
+              >
+                <option value="">None / Select reason</option>
+                {(snapshot?.categories.unsuccessfulSaleReasons ?? ['Product Unavailable', 'Price Concern']).map(
+                  (r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ),
+                )}
+              </select>
+            </div>
+          )}
+
+          <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={followUpRequired || outcome === 'Follow-up Required'}
+              onChange={(e) => setFollowUpRequired(e.target.checked)}
+              className="accent-[var(--accent-start)]"
+            />
+            <span>Follow-up Required</span>
+          </label>
+
+          {(followUpRequired || outcome === 'Follow-up Required') && (
+            <input
+              type="date"
+              value={followUpDate}
+              onChange={(e) => setFollowUpDate(e.target.value)}
+              className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+            />
+          )}
+
+          <div>
+            <label className="block text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+              Remarks (Optional)
+            </label>
+            <input
+              type="text"
+              placeholder="Brief note..."
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              className="w-full h-8 rounded-[10px] border border-[var(--border-glass-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        title="Active Session In Progress"
+        subtitle={
+          activeSession ? `Token #${activeSession.tokenNumber} is still active` : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setLogoutConfirmOpen(false)}>
+              Stay Signed In
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => void executeLogout()}>
+              Sign Out Anyway
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+          You have an active customer session running. If you sign out now, the live session will
+          remain open on the server until you sign back in and complete it.
+        </p>
+      </ModalDialog>
     </div>
   );
 };

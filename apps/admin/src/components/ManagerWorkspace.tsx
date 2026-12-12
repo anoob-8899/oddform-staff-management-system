@@ -9,6 +9,7 @@ import {
   LogOut,
   RefreshCw,
   Settings,
+  Table2,
   Users,
   Wifi,
   WifiOff,
@@ -21,7 +22,9 @@ import {
   ThemeSelector,
   ThemeToggle,
 } from '@oddform/ui';
-import type { DemoUser, DemoWorkspaceSnapshot } from '@oddform/types';
+import type { AnalyticsFilterParams, DemoUser, DemoWorkspaceSnapshot } from '@oddform/types';
+import { BusinessIntelligenceView } from './BusinessIntelligenceView';
+import { CustomerActivityReportsPage } from './CustomerActivityReportsPage';
 import {
   availabilityLabel,
   availabilityTone,
@@ -31,12 +34,21 @@ import {
   formatTime,
 } from '../utils/format';
 
-type ManagerSection = 'operations' | 'sessions' | 'performance' | 'history' | 'settings';
+type ManagerSection =
+  | 'operations'
+  | 'activity-reports'
+  | 'analytics'
+  | 'sessions'
+  | 'performance'
+  | 'history'
+  | 'settings';
 
 export interface ManagerWorkspaceProps {
   user: DemoUser;
+  token: string;
   snapshot: DemoWorkspaceSnapshot | null;
   socketConnected: boolean;
+  liveSyncNonce: number;
   onRefreshSnapshot: () => Promise<void>;
   onLogout: () => Promise<void>;
 }
@@ -47,22 +59,30 @@ const MANAGER_NAV: Array<{
   icon: React.FC<{ className?: string; strokeWidth?: number }>;
 }> = [
   { id: 'operations', label: 'Live Operations', icon: LayoutGrid },
+  { id: 'activity-reports', label: 'Customer Activity & Reports', icon: Table2 },
+  { id: 'analytics', label: 'Analytics & BI', icon: BarChart3 },
   { id: 'sessions', label: 'Active Sessions', icon: Activity },
-  { id: 'performance', label: 'Staff Performance', icon: BarChart3 },
+  { id: 'performance', label: 'Staff Performance', icon: Users },
   { id: 'history', label: 'Activity History', icon: History },
   { id: 'settings', label: 'Appearance', icon: Settings },
 ];
 
 export const ManagerWorkspace: React.FC<ManagerWorkspaceProps> = ({
   user,
+  token,
   snapshot,
   socketConnected,
+  liveSyncNonce,
   onRefreshSnapshot,
   onLogout,
 }) => {
   const [activeSection, setActiveSection] = useState<ManagerSection>('operations');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [refreshing, setRefreshing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [sharedFilters, setSharedFilters] = useState<AnalyticsFilterParams>({
+    datePreset: 'last_30_days',
+  });
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -71,8 +91,13 @@ export const ManagerWorkspace: React.FC<ManagerWorkspaceProps> = ({
 
   const handleSync = async () => {
     setRefreshing(true);
+    setSyncError(null);
     try {
       await onRefreshSnapshot();
+    } catch (err) {
+      setSyncError(
+        err instanceof Error ? err.message : 'Unable to sync with centralized backend server.',
+      );
     } finally {
       setRefreshing(false);
     }
@@ -224,6 +249,30 @@ export const ManagerWorkspace: React.FC<ManagerWorkspaceProps> = ({
           </div>
 
           <main className="flex-1 overflow-y-auto p-6 space-y-5">
+            {syncError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-4 py-2.5 text-xs text-[var(--status-danger)]"
+              >
+                <span>{syncError}</span>
+                <button
+                  type="button"
+                  onClick={() => setSyncError(null)}
+                  className="underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {!snapshot && activeSection !== 'settings' && (
+              <GlassCard variant="secondary" padding="md">
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Synchronizing live operations from centralized backend...
+                </p>
+              </GlassCard>
+            )}
+
             {activeSection === 'operations' && (
               <>
                 {/* Daily Operational Summary */}
@@ -338,6 +387,30 @@ export const ManagerWorkspace: React.FC<ManagerWorkspaceProps> = ({
                   </GlassCard>
                 </div>
               </>
+            )}
+
+            {activeSection === 'activity-reports' && (
+              <CustomerActivityReportsPage
+                token={token}
+                filters={sharedFilters}
+                onFiltersChange={setSharedFilters}
+                onClearFilters={() => setSharedFilters({ datePreset: 'last_30_days' })}
+                categories={snapshot?.categories}
+                socketConnected={socketConnected}
+                liveSyncNonce={liveSyncNonce}
+                nowMs={nowMs}
+              />
+            )}
+
+            {activeSection === 'analytics' && (
+              <BusinessIntelligenceView
+                token={token}
+                filters={sharedFilters}
+                onFiltersChange={setSharedFilters}
+                onClearFilters={() => setSharedFilters({ datePreset: 'last_30_days' })}
+                categories={snapshot?.categories}
+                liveSyncNonce={liveSyncNonce}
+              />
             )}
 
             {activeSection === 'sessions' && (
@@ -456,22 +529,28 @@ export const ManagerWorkspace: React.FC<ManagerWorkspaceProps> = ({
                   Operational Activity History
                 </h2>
                 <div className="space-y-2">
-                  {historyList.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="glass-card-secondary flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2.5"
-                    >
-                      <div>
-                        <div className="text-sm text-[var(--text-primary)]">{entry.message}</div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
-                          {entry.actorName} ({entry.actorRole})
+                  {historyList.length === 0 ? (
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      No operational activity recorded yet.
+                    </p>
+                  ) : (
+                    historyList.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="glass-card-secondary flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2.5"
+                      >
+                        <div>
+                          <div className="text-sm text-[var(--text-primary)]">{entry.message}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            {entry.actorName} ({entry.actorRole})
+                          </div>
+                        </div>
+                        <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                          {formatTime(entry.timestamp)}
                         </div>
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)] tabular-nums">
-                        {formatTime(entry.timestamp)}
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </GlassCard>
             )}

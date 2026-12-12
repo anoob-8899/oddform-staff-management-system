@@ -6,18 +6,23 @@ import { env } from './config/env.js';
 import { checkDatabaseHealth } from './config/database.js';
 import { isDemoModeEnabled } from './demo/demoAccounts.js';
 import { createDemoRouter } from './demo/demoRoutes.js';
-import { errorHandler, notFoundHandler, requestLogger } from './middleware/index.js';
+import { ApiError, errorHandler, notFoundHandler, requestLogger } from './middleware/index.js';
 import { isOriginAllowed } from './realtime/socket.js';
 
 export interface AppDependencies {
   getConnectedClients: () => number;
   broadcastStateUpdate: (affectedStaffIds?: DemoAccountId[]) => void;
+  broadcastInteractionUpdate?: (
+    eventType: 'CREATED' | 'UPDATED' | 'RESET',
+    record?: import('@oddform/types').CustomerInteractionRecord,
+  ) => void;
   disconnectSessionToken: (token: string, reason: string) => void;
 }
 
 export function createApp(deps: AppDependencies): Express {
   const app = express();
 
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(
@@ -26,10 +31,11 @@ export function createApp(deps: AppDependencies): Express {
         if (isOriginAllowed(origin)) {
           callback(null, true);
         } else {
-          callback(new Error('Origin not allowed by CORS'));
+          callback(new ApiError(403, 'CORS_ORIGIN_NOT_ALLOWED', 'Origin not allowed by CORS'));
         }
       },
       credentials: true,
+      exposedHeaders: ['Content-Disposition', 'X-Export-Filename', 'X-Export-Record-Count'],
     }),
   );
   app.use(express.json({ limit: '1mb' }));
@@ -72,6 +78,7 @@ export function createApp(deps: AppDependencies): Express {
     createDemoRouter({
       getConnectedClients: deps.getConnectedClients,
       broadcastStateUpdate: deps.broadcastStateUpdate,
+      broadcastInteractionUpdate: deps.broadcastInteractionUpdate,
       disconnectSessionToken: deps.disconnectSessionToken,
     }),
   );

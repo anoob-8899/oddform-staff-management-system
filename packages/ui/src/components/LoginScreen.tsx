@@ -31,6 +31,10 @@ export interface LoginScreenProps {
   configLoading?: boolean;
   /** Optional backend connectivity error */
   connectionError?: string | null;
+  /** Optional retry handler when backend connectivity fails */
+  onRetryConnection?: () => void;
+  /** Optional extra footer/configuration slot (e.g. mobile server URL settings) */
+  footerSlot?: React.ReactNode;
   /** Hide the built-in theme toggle when the parent chrome (e.g. Electron TitleBar) already renders one */
   hideThemeToggle?: boolean;
   /** Manual email + password sign-in handler */
@@ -52,6 +56,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   quickAccessAccounts,
   configLoading = false,
   connectionError = null,
+  onRetryConnection,
+  footerSlot,
   hideThemeToggle = false,
   onManualLogin,
   onQuickLogin,
@@ -70,7 +76,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setErrorMessage(null);
 
     if (!email.trim() || !password) {
-      setErrorMessage('Enter both your email address and password.');
+      setErrorMessage('Enter both your username or email and password.');
       return;
     }
 
@@ -125,10 +131,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       {connectionError && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-xs text-[var(--status-danger)]"
+          className="flex items-start justify-between gap-2 rounded-[14px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-xs text-[var(--status-danger)]"
         >
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>{connectionError}</span>
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{connectionError}</span>
+          </div>
+          {onRetryConnection && (
+            <button
+              type="button"
+              onClick={onRetryConnection}
+              disabled={configLoading}
+              className="shrink-0 rounded-full border border-[var(--status-danger)] px-2.5 py-0.5 text-[11px] font-medium hover:opacity-80 cursor-pointer disabled:opacity-50"
+            >
+              {configLoading ? 'Retrying...' : 'Retry'}
+            </button>
+          )}
         </div>
       )}
 
@@ -149,10 +167,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3" noValidate>
           <Input
-            label="Email Address"
-            type="email"
-            autoComplete="email"
-            placeholder="name@oddform.demo"
+            label="Username or Email"
+            type="text"
+            autoComplete="username"
+            placeholder="admin, manager, staff1, staff2"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={isBusy}
@@ -238,7 +256,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         {loadingThis ? 'Signing in...' : account.label}
                       </div>
                       <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                        {account.email}
+                        {account.username} · {account.name}
                         {account.counterLabel ? ` · ${account.counterLabel}` : ''}
                       </div>
                     </div>
@@ -252,6 +270,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </GlassCard>
       )}
+
+      {footerSlot}
     </div>
   );
 

@@ -42,39 +42,31 @@ export const App: React.FC = () => {
 
   const [snapshot, setSnapshot] = useState<DemoWorkspaceSnapshot | null>(null);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [liveSyncNonce, setLiveSyncNonce] = useState(0);
 
   const socketRef = useRef<TypedSocket | null>(null);
 
   // Load demo configuration from centralized backend
-  useEffect(() => {
-    let active = true;
-    const loadConfig = async () => {
-      setConfigLoading(true);
-      setConnectionError(null);
-      try {
-        const data = await webApi.getDemoConfig();
-        if (active) {
-          setConfig(data);
-        }
-      } catch (err) {
-        if (active) {
-          setConnectionError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to reach Oddform centralized backend server.',
-          );
-        }
-      } finally {
-        if (active) {
-          setConfigLoading(false);
-        }
-      }
-    };
-    void loadConfig();
-    return () => {
-      active = false;
-    };
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true);
+    setConnectionError(null);
+    try {
+      const data = await webApi.getDemoConfig();
+      setConfig(data);
+    } catch (err) {
+      setConnectionError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach Oddform centralized backend server.',
+      );
+    } finally {
+      setConfigLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
 
   // Validate stored session token on initial load
   useEffect(() => {
@@ -163,8 +155,25 @@ export const App: React.FC = () => {
       setSocketConnected(false);
     });
 
+    socket.on('connect_error', (err) => {
+      setSocketConnected(false);
+      if (err.message === 'SESSION_INVALID' || err.message === 'UNAUTHORIZED') {
+        setStoredToken(null);
+        setToken(null);
+        setUser(null);
+        setSnapshot(null);
+        setConnectionError('Your session expired or the server restarted. Please sign in again.');
+        navigateTo('/login', true);
+      }
+    });
+
     socket.on('demo:state-updated', (nextSnapshot) => {
       setSnapshot(nextSnapshot);
+      setLiveSyncNonce((n) => n + 1);
+    });
+
+    socket.on('demo:interaction-updated', () => {
+      setLiveSyncNonce((n) => n + 1);
     });
 
     socket.on('demo:session-invalidated', () => {
@@ -234,6 +243,7 @@ export const App: React.FC = () => {
         quickAccessAccounts={config?.quickAccessAccounts ?? []}
         configLoading={configLoading}
         connectionError={connectionError}
+        onRetryConnection={() => void loadConfig()}
         onManualLogin={handleManualLogin}
         onQuickLogin={handleQuickLogin}
       />
@@ -247,6 +257,7 @@ export const App: React.FC = () => {
         token={token}
         snapshot={snapshot}
         socketConnected={socketConnected}
+        liveSyncNonce={liveSyncNonce}
         onRefreshSnapshot={fetchWorkspaceSnapshot}
         onResetComplete={setSnapshot}
         onLogout={handleLogout}
@@ -258,8 +269,10 @@ export const App: React.FC = () => {
     return (
       <ManagerWorkspace
         user={user}
+        token={token}
         snapshot={snapshot}
         socketConnected={socketConnected}
+        liveSyncNonce={liveSyncNonce}
         onRefreshSnapshot={fetchWorkspaceSnapshot}
         onLogout={handleLogout}
       />

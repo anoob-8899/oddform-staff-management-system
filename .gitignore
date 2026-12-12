@@ -7,18 +7,60 @@ node_modules/
 dist/
 dist-electron/
 release/
+releases/
+deliverables/
 build/
+!apps/desktop/build/
+.vite/
+.vercel/
 *.tsbuildinfo
 
-# Environment files
+# Environment files (keep sanitised .env.example)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+
+# Runtime demo data & temporary files
+.demo-data/
+*.tmp
+*.temp
+
+# Android / Gradle build artifacts & signing credentials
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+apps/mobile/android/app/build/
+apps/mobile/android/capacitor-cordova-android-plugins/build/
+apps/mobile/android/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+keystore.properties
+google-services.json
+
+# Windows / Electron installers & binaries
+*.exe
+*.msi
+*.blockmap
+*.dmg
+*.AppImage
 
 # Logs
 logs/
 *.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
 # OS & Editor
 .DS_Store
@@ -27,8 +69,10 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 .idea/
+*.iml
 
 # Test & coverage
 coverage/
 playwright-report/
 test-results/
+

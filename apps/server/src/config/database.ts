@@ -26,7 +26,11 @@ function createPoolConfig(): PoolConfig {
         ? { rejectUnauthorized: false }
         : false;
 
-  if (env.DATABASE_URL && env.DATABASE_URL.trim().length > 0) {
+  if (
+    env.DATABASE_URL &&
+    env.DATABASE_URL.trim().length > 0 &&
+    !env.DATABASE_URL.includes('CHANGE_ME')
+  ) {
     return {
       connectionString: env.DATABASE_URL,
       ssl,

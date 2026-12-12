@@ -17,6 +17,10 @@ win:
         - x64
   artifactName: ${productName}-Setup-${version}-${arch}.${ext}
 nsis:
+  script: build/installer.nsi
+  language: "1033"
+  installerLanguages:
+    - en_US
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
